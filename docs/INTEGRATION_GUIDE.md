@@ -196,7 +196,7 @@ A: 检查 `WinlatorHUD.init(this)` 是否在 `setContentView()` 之后调用；�
 A: 需要调用 `WinlatorHUD.recordFrame()`。如果不方便改 native 层，用 Choreographer 方式（见上方方式 B）。
 
 ### Q: GPU 使用率显示 -？
-A: 调用 `WinlatorHUD.exportDiagnostics(context)` 查看诊断报告，确认设备的 GPU sysfs 路径是否被探测到。Adreno 完全支持，Mali 在 v3.2+ 已支持，PowerVR 可能需要额外路径。
+A: 调用 `WinlatorHUD.exportDiagnostics(context)` 查看诊断报告，确认设备的 GPU sysfs 路径是否被探测到。Adreno 适配较好；Mali / PowerVR 等厂商部分节点可能需要额外 sysfs 路径，指标覆盖随机型差异。
 
 ### Q: 与自带 HUD 重叠？
 A: 用拖拽移动 WinlatorHUD 位置，或注释掉自带 HUD 的 `addView` 调用。

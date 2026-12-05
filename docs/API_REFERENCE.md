@@ -22,4 +22,4 @@ setTextAlpha(float), setBackgroundAlpha(float), setLocked(boolean), resetStats()
 
 密度: DENSITY_COMPACT / DENSITY_NORMAL / DENSITY_DETAILED
 元素: 24 个 SHOW_* 位掩码常量
-版本: VERSION = "2.0.0"
+版本: 以 Releases 页面标记的 tag 为准

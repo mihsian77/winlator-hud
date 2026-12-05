@@ -4,7 +4,7 @@
 [![Android](https://img.shields.io/badge/Android-API%2024+-green.svg)](https://developer.android.com)
 [![Winlator](https://img.shields.io/badge/Winlator-all%20versions-blue.svg)](https://github.com/brunodev85/winlator)
 
-> 基于 Android View 渲染管线的 Winlator 性能监控叠加层 — 零 Vulkan layer 依赖，零闪烁，单文件自包含。
+> 基于 Android View 渲染管线的 Winlator 性能监控叠加层 — 不依赖 Vulkan layer 注入，UI 层独立绘制，单文件自包含。
 
 ## 技术架构
 
@@ -16,7 +16,7 @@ WinlatorHUD 采用 Android UI 层叠加方案，在 SurfaceFlinger 合成阶段�
 |------|----------|
 | 渲染层 | android.view.View + Canvas 硬件加速绘制 |
 | 数据采集 | 独立 HandlerThread，500ms 采样周期，不阻塞渲染线程 |
-| 文本渲染 | 预格式化到可复用 StringBuilder，运行时零 GC 分配 |
+| 文本渲染 | 预格式化到可复用 StringBuilder，减少运行时内存分配 |
 | 帧统计 | 滑动窗口帧时间队列，支持 1% Low / 0.1% Low / stale 帧检测 |
 | 布局引擎 | 横屏双列 / 竖屏单列自适应，位掩码控制元素可见性 |
 | 交互系统 | 单击循环密度、双击切换方向、拖拽位移、长按锁定 |
@@ -93,14 +93,16 @@ git push origin v<version>
 
 - Android: API 24 (Android 7.0) 及以上
 - Winlator: 全版本（官方 / bionic / glibc / Ludashi / Bannerlator / WinNative 等 fork）
-- GPU: 高通 Adreno 完全支持；Mali / PowerVR 部分指标支持
+- GPU: Adreno / Mali / PowerVR / MediaTek / Exynos 多厂商 sysfs 探测，指标覆盖随机型节点差异
 
 ## 版本迭代
 
+> 版本号以 Releases 页面标记的 tag 为准；下表为早期规划记录。
+
 | 版本 | 状态 | 说明 |
 |------|------|------|
-| v2.0.x | 当前稳定版 | 双布局引擎 + 多厂商 GPU 发现 + 零 GC 渲染 |
-| v2.1.x | 规划中 | Mali 完整支持 + 自定义主题 |
+| v2.0.x | 早期版本 | 双布局引擎 + 多厂商 GPU 发现 |
+| v2.1.x | 规划中 | Mali 进一步适配 + 自定义主题 |
 | v3.0.x | 规划中 | 性能报告导出（CSV/JSON）+ 磁盘 I/O 统计 |
 
 ## 许可证
