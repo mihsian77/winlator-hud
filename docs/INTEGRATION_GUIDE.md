@@ -13,11 +13,11 @@ WinlatorHUD 是纯 Android View 叠加层，不依赖 Vulkan layer，因此集�
 
 ### 第 1 步：添加依赖
 
-将 `WinlatorHUD-3.x.x.aar` 放入 `app/libs/`，在 `app/build.gradle` 中添加：
+将 `WinlatorHUD-3.9.0.aar` 放入 `app/libs/`，在 `app/build.gradle` 中添加：
 
 ```gradle
 dependencies {
-    implementation files('libs/WinlatorHUD-3.3.0.aar')
+    implementation files('libs/WinlatorHUD-3.9.0.aar')
 }
 ```
 

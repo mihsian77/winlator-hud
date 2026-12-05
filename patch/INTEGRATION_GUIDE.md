@@ -9,7 +9,7 @@
 
 ## AAR 集成
 1. 下载 Release AAR 放入 app/libs/
-2. build.gradle: implementation files('libs/WinlatorHUD-2.0.0.aar')
+2. build.gradle: implementation files('libs/WinlatorHUD-3.9.0.aar')
 3. 同源码集成步骤 2-5
 
 ## 验证
