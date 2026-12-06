@@ -23,7 +23,7 @@ WinlatorHUD 采用 Android UI 层叠加方案，在 SurfaceFlinger 合成阶段�
 
 ### 数据采集能力
 
-- GPU 子系统：多厂商 sysfs 节点自动发现（Adreno / Mali / PowerVR / MediaTek / Exynos，共 16+ 探测路径），支持使用率、频率、温度、显存三模式探测（kgsl own-pid / sysfs / ActivityManager）
+- GPU 子系统：多厂商 sysfs 节点自动发现（Adreno / Mali / PowerVR / MediaTek / Exynos），支持使用率、频率、温度、显存三模式探测（kgsl own-pid / sysfs / ActivityManager）
 - CPU 子系统：全局使用率 + 每核心频率 + thermal zone 优先级排序
 - 内存子系统：/proc/meminfo 实时解析 + Swap 统计
 - 电源管理：BatteryManager 状态监听 + 剩余时间指数平滑预测（alpha=0.65）
@@ -59,7 +59,7 @@ WinlatorHUD.recordFrame();
 WinlatorHUD.setGameInfo("DXVK", "1920x1080", "Wine 9.0");
 ```
 
-## 监控指标（24 项）
+## 监控指标
 
 | 分类 | 指标 |
 |------|------|
@@ -74,8 +74,8 @@ WinlatorHUD.setGameInfo("DXVK", "1920x1080", "Wine 9.0");
 | 模式 | 触发 | 内容 |
 |------|------|------|
 | 精简 | 单击 | FPS + GPU + CPU + RAM |
-| 标准 | 单击 | 默认 14 项核心指标 |
-| 详细 | 单击 | 全部 24 项 |
+| 标准 | 单击 | 默认开启常用指标 |
+| 详细 | 单击 | 全部指标 |
 
 ## 构建与发布
 
