@@ -8,7 +8,7 @@
 
 ## 技术架构
 
-WinlatorHUD 采用 Android UI 层叠加方案，在 SurfaceFlinger 合成阶段独立绘制监控面板，不介入 Vulkan/OpenGL 渲染管线。这一架构从根本上规避了 Vulkan layer 注入方案在 Wine present 机制下的帧同步冲突（表现为闪烁、黑屏或闪退）。
+WinlatorHUD 采用 Android UI 层叠加方案，在 SurfaceFlinger 合成阶段独立绘制监控面板，不介入 Vulkan/OpenGL 渲染管线。相比 Vulkan layer 注入方案，这种独立绘制方式可降低在 Wine present 机制下出现帧同步冲突（闪烁、黑屏或闪退）的风险。
 
 ### 核心技术栈
 
