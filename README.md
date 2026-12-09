@@ -91,7 +91,7 @@ WinlatorHUD.setSkin(WinlatorHUD.SKIN_NEON);
 
 ## 形态与外观（v4.0）
 
-- 四种形态预设：掌机仪表（FORM_HANDHELD）、侧栏抽屉（FORM_DRAWER）、模块画布（FORM_CANVAS）、边缘遥测带（FORM_RIBBON），按形态裁剪值集，拥挤时优先保形态特色
+- 四种形态各有专属渲染器：掌机仪表（FORM_HANDHELD，弧形负载表+中央FPS）、侧栏抽屉（FORM_DRAWER，分组行+负载条）、模块画布（FORM_CANVAS，悬浮卡片可逐卡拖动）、边缘遥测带（FORM_RIBBON，贴顶细带+趋势线，点按展开副带），按形态裁剪值集，拥挤时优先保形态特色
 - 逐值开关 setMetricVisible()，关闭后同组自动重排
 - 外观：整体缩放 0.6-1.4、背景透明度、三套皮肤（Classic / Neon / Mono）、描边三档、低透明度文字光晕（背景低于 30%/10% 两档自动加强，可关）
 - 配置随 prefs 持久化
