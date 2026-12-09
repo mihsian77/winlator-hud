@@ -8,6 +8,7 @@
  *   - 帧率单源：显示值统一取 FrameTracker.displayFps()，setPresentedFps() 降为兼容转发
  *   - CPU 负载进程口径：/proc/<pid>/stat utime+stime 对墙钟差值，setTargetPid() 指定目标
  *   - 磁盘 I/O 按目标进程读取，未指定 pid 显示 N/A
+ *   - 生命周期幂等：init() 重复调用显式返回状态，release() 幂等且释放后可重新初始化
  *
  * v3.8 变更:
  *   - 数据源自检面板：13个数据源绿/黄/红状态指示灯，可视化显示哪些读到/被拦
@@ -277,12 +278,14 @@ public final class WinlatorHUD {
 
     // ==================== 公共 API ====================
 
-    public static void init(Activity activity) {
-        init(activity, SHOW_DEFAULT, DENSITY_COMPACT, ORIENT_HORIZONTAL);
+    /** v4.0: 返回 false 表示 HUD 已在运行、本次调用未重复初始化 */
+    public static boolean init(Activity activity) {
+        return init(activity, SHOW_DEFAULT, DENSITY_COMPACT, ORIENT_HORIZONTAL);
     }
 
-    public static void init(Activity activity, int showMask, int density, int orientation) {
-        if (sRunning) return;
+    /** v4.0: 重复调用显式返回状态；release() 后可重新初始化 */
+    public static boolean init(Activity activity, int showMask, int density, int orientation) {
+        if (sRunning) return false;
         sPrefs = activity.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
 
         int savedDensity = sPrefs.getInt(KEY_DENSITY, -1);
@@ -329,6 +332,12 @@ public final class WinlatorHUD {
         sHandler = new Handler(sThread.getLooper());
         sHandler.post(sTick);
         sRunning = true;
+        return true;
+    }
+
+    /** v4.0: HUD 是否运行中（供宿主判断生命周期状态） */
+    public static boolean isRunning() {
+        return sRunning && sThread != null && sThread.isAlive();
     }
 
     public static void recordFrame() {
@@ -540,7 +549,9 @@ public final class WinlatorHUD {
         return sb.toString();
     }
 
+    /** v4.0: 幂等——未初始化或已释放时重复调用无副作用；释放后可重新 init() */
     public static void release() {
+        if (!sRunning && sView == null && sThread == null) return;
         if (sPrefs != null && sView != null) {
             SharedPreferences.Editor ed = sPrefs.edit();
             ed.putInt(KEY_DENSITY, sView.getDensity());
@@ -2205,6 +2216,7 @@ public final class WinlatorHUD {
             r.append("--- 帧生成 ---").append(nl);
             float extFps = sTracker != null ? sTracker.getExternalFps() : sPresentedFps;
             r.append("presentedFps: ").append(extFps > 0 ? extFps + " (帧生成模式)" : "未设置(禁用)").append(nl);
+            r.append("HUD线程: ").append(isRunning() ? "运行中" : "未运行").append(nl);
             r.append(nl);
 
             r.append("=== 报告结束 ===").append(nl);
