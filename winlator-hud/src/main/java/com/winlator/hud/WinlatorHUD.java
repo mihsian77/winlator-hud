@@ -258,7 +258,7 @@ public final class WinlatorHUD {
                 if (sRecording != null && sRecording.isActive()) {
                     long now = SystemClock.uptimeMillis();
                     if (now - sLastRecordTime >= sRecordIntervalMs) {
-                        sRecording.addPoint(sTracker, sMetrics, sPresentedFps);
+                        sRecording.addPoint(sTracker, sMetrics);
                         sLastRecordTime = now;
                     }
                 }
@@ -289,6 +289,8 @@ public final class WinlatorHUD {
         sTracker = new FrameTracker();
         sMetrics = new SystemMetrics(activity);
         sTracker.setMetrics(sMetrics);
+        // v4.0: 初始化前收到的外部速率提示转入帧追踪器（单源）
+        sTracker.setExternalFps(sPresentedFps);
 
         sView = new HUDView(activity);
         sView.setShowMask(showMask);
@@ -325,8 +327,15 @@ public final class WinlatorHUD {
         if (sTracker != null) sTracker.recordFrame();
     }
 
+    /**
+     * @deprecated v4.0 起帧率显示由 recordFrame() 单一帧源供数（FrameTracker.displayFps()）。
+     * 本方法保留兼容：仅作为帧生成场景的外部速率提示，影响显示优先值与 FG× 标注，
+     * 不再形成独立的显示计数。
+     */
+    @Deprecated
     public static void setPresentedFps(float fps) {
         sPresentedFps = fps > 0 ? fps : 0f;
+        if (sTracker != null) sTracker.setExternalFps(fps);
     }
 
     public static void setGameInfo(String engine, String resolution, String wineVersion) {
@@ -645,20 +654,20 @@ public final class WinlatorHUD {
         }
 
         private double displayFps(FrameTracker t) {
-            double base = (t.smoothFps > 0) ? t.smoothFps : t.fps;
-            return sPresentedFps > 0 ? sPresentedFps : base;
+            return t.displayFps();
         }
 
         private String fpsText(FrameTracker t, boolean detailed) {
             double disp = displayFps(t);
+            float ext = t.getExternalFps();
             String result;
-            if (detailed && sPresentedFps > 0 && Math.abs(sPresentedFps - t.fps) > 1.5) {
+            if (detailed && ext > 0 && Math.abs(ext - t.fps) > 1.5) {
                 result = fmt(disp) + " (" + fmt(t.fps) + ")";
             } else {
                 result = fmt(disp);
             }
-            if (sPresentedFps > t.fps * 1.1 && t.fps > 0) {
-                result += " FG×" + fmt0(sPresentedFps / t.fps);
+            if (ext > t.fps * 1.1 && t.fps > 0) {
+                result += " FG×" + fmt0(ext / t.fps);
             }
             return result;
         }
@@ -1367,9 +1376,9 @@ public final class WinlatorHUD {
         return String.format(Locale.US, "%.1f", v);
     }
 
-    /** v3.9: 显示用 FPS（EMA 平滑） */
+    /** v4.0: 显示用 FPS——统一走帧追踪器单源 */
     private static double displayFps(FrameTracker t) {
-        return t.smoothFps > 0 ? t.smoothFps : t.fps;
+        return t.displayFps();
     }
 
     /** v3.9: 整数格式化（1% low 等） */
@@ -1434,6 +1443,19 @@ public final class WinlatorHUD {
         int getHistTotal() { return histTotal; }
 
         void setMetrics(SystemMetrics m) { this.metrics = m; }
+
+        // v4.0: 单源帧率——所有显示端统一从 displayFps() 取值，
+        // 外部速率（setPresentedFps，帧生成场景）只作为输入提示，不再单独供显示。
+        private volatile float externalFps = 0f;
+
+        void setExternalFps(float f) { externalFps = f > 0 ? f : 0f; }
+        float getExternalFps() { return externalFps; }
+
+        /** v4.0: 帧率显示单源取值：外部速率（帧生成）优先，否则 EMA 平滑值、瞬时值 */
+        float displayFps() {
+            float ext = externalFps;
+            return ext > 0 ? ext : (float) (smoothFps > 0 ? smoothFps : fps);
+        }
 
         synchronized void recordFrame() {
             long now = System.nanoTime();
@@ -2150,7 +2172,8 @@ public final class WinlatorHUD {
             r.append(nl);
 
             r.append("--- 帧生成 ---").append(nl);
-            r.append("presentedFps: ").append(sPresentedFps > 0 ? sPresentedFps + " (帧生成模式)" : "未设置(禁用)").append(nl);
+            float extFps = sTracker != null ? sTracker.getExternalFps() : sPresentedFps;
+            r.append("presentedFps: ").append(extFps > 0 ? extFps + " (帧生成模式)" : "未设置(禁用)").append(nl);
             r.append(nl);
 
             r.append("=== 报告结束 ===").append(nl);
@@ -2208,8 +2231,8 @@ public final class WinlatorHUD {
             return end - startTimeMs;
         }
 
-        /** 从当前帧追踪器和系统指标采集一个数据点 */
-        void addPoint(FrameTracker tracker, SystemMetrics metrics, float presentedFps) {
+        /** 从当前帧追踪器和系统指标采集一个数据点（帧率列统一取自追踪器单源） */
+        void addPoint(FrameTracker tracker, SystemMetrics metrics) {
             if (!active || tracker == null || metrics == null) return;
             float[] p = new float[COL_COUNT];
             long now = SystemClock.uptimeMillis();
@@ -2219,7 +2242,7 @@ public final class WinlatorHUD {
             p[3] = (float) tracker.avgFps;
             p[4] = (float) tracker.low1;
             p[5] = (float) tracker.low01;
-            p[6] = presentedFps;
+            p[6] = tracker.getExternalFps();
             p[7] = metrics.gpuLoad;
             p[8] = metrics.gpuTemp;
             p[9] = metrics.gpuClock;
