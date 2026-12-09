@@ -369,6 +369,31 @@ public final class WinlatorHUD {
     public static final int FORM_CANVAS = 2;    // 模块画布
     public static final int FORM_RIBBON = 3;    // 边缘遥测带
 
+    /** v4.0 F3: 皮肤 */
+    public static final int SKIN_CLASSIC = 0;
+    public static final int SKIN_NEON = 1;
+    public static final int SKIN_MONO = 2;
+
+    /** v4.0 F3: 整体缩放 0.6-1.4 */
+    public static void setHudScale(float scale) {
+        if (sView != null) sView.setHudScale(scale);
+    }
+
+    /** v4.0 F3: 背景透明度 0-1 */
+    public static void setHudOpacity(float opacity) {
+        if (sView != null) sView.setHudOpacity(opacity);
+    }
+
+    /** v4.0 F3: 皮肤（SKIN_CLASSIC / SKIN_NEON / SKIN_MONO） */
+    public static void setSkin(int skin) {
+        if (sView != null) sView.setSkin(skin);
+    }
+
+    /** v4.0 F3: 描边三档（0=无 1=淡 2=强） */
+    public static void setOutlineLevel(int level) {
+        if (sView != null) sView.setOutlineLevel(level);
+    }
+
     /** v4.0 F1: 低透明度文字光晕开关（默认开；背景低于 30%/10% 两档自动加强） */
     public static void setGlowEnabled(boolean enabled) {
         if (sView != null) sView.setGlowEnabled(enabled);
@@ -613,6 +638,8 @@ public final class WinlatorHUD {
         private int bgAlpha = 0xCC;
         private float outlineIntensity = 0.4f;
         private boolean glowEnabled = true; // v4.0 F1: 低透明度文字光晕
+        private float hudScale = 1f;        // v4.0 F3: 整体缩放 0.6-1.4
+        private int skin = SKIN_CLASSIC;    // v4.0 F3: 皮肤
 
         private float dp;
         private int textSize;
@@ -684,6 +711,26 @@ public final class WinlatorHUD {
         void setBgAlpha(int a) { this.bgAlpha = Math.max(0, Math.min(255, a)); invalidate(); savePrefs(); }
         void setOutlineIntensity(float f) { this.outlineIntensity = Math.max(0f, Math.min(1f, f)); invalidate(); savePrefs(); }
         void setGlowEnabled(boolean b) { this.glowEnabled = b; invalidate(); }
+        /** v4.0 F3: 整体缩放（0.6-1.4） */
+        void setHudScale(float s) { this.hudScale = Math.max(0.6f, Math.min(1.4f, s)); requestLayout(); invalidate(); }
+        /** v4.0 F3: 皮肤（SKIN_CLASSIC / SKIN_NEON / SKIN_MONO） */
+        void setSkin(int s) { this.skin = (s == SKIN_NEON || s == SKIN_MONO) ? s : SKIN_CLASSIC; invalidate(); }
+        /** v4.0 F3: 背景透明度（0-1） */
+        void setHudOpacity(float a) { setBgAlpha(Math.round(Math.max(0f, Math.min(1f, a)) * 255)); }
+        /** v4.0 F3: 描边三档（0=无 1=淡 2=强） */
+        void setOutlineLevel(int lvl) { setOutlineIntensity(lvl <= 0 ? 0f : (lvl == 1 ? 0.5f : 1f)); }
+
+        private int skinLabelColor() {
+            if (skin == SKIN_NEON) return 0xFF4ADE80;
+            if (skin == SKIN_MONO) return 0xFF9AA4B2;
+            return C_LABEL;
+        }
+
+        private int skinValueColor(int base) {
+            if (skin == SKIN_NEON) return 0xFFF5B04A;
+            if (skin == SKIN_MONO) return 0xFFD8DEE9;
+            return base;
+        }
         /** v4.0 F0: 单值开关（SHOW_* 标志位）；关闭后同组流式重排，整组空则撤胶囊 */
         void setMetricVisible(int showFlag, boolean visible) {
             showMask = visible ? (showMask | showFlag) : (showMask & ~showFlag);
@@ -766,7 +813,7 @@ public final class WinlatorHUD {
         protected void onMeasure(int wSpec, int hSpec) {
             int w = measureContentWidth() + pad * 2;
             int h = computeHeight();
-            setMeasuredDimension(w, h);
+            setMeasuredDimension((int)(w * hudScale), (int)(h * hudScale));
         }
 
         private int computeHeight() {
@@ -947,6 +994,7 @@ public final class WinlatorHUD {
             }
 
             canvas.save();
+            canvas.scale(hudScale, hudScale);
             canvas.translate(offsetX + pad, pad);
 
             // v3.8: 自检模式优先绘制
@@ -1129,13 +1177,13 @@ public final class WinlatorHUD {
             }
             float lx = x;
             if (!label.isEmpty()) {
-                paint.setColor(C_LABEL);
+                paint.setColor(skinLabelColor());
                 canvas.drawText(label, lx, y + rowH - 4, paint);
                 lx += paint.measureText(label) + 3 * dp;
             }
-            paint.setColor(color);
-            // v3.9: 长串截断
-            float maxValW = (getWidth() - pad * 2) - lx - 10 * dp;
+            paint.setColor(skinValueColor(color));
+            // v3.9: 长串截断（v4.0: 按未缩放内容宽度计算）
+            float maxValW = (getWidth() / hudScale - pad * 2) - lx - 10 * dp;
             String drawVal = value;
             if (paint.measureText(value) > maxValW && maxValW > 20 * dp) {
                 drawVal = value;
