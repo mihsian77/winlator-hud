@@ -1580,7 +1580,7 @@ public final class WinlatorHUD {
         private void drawCanvasForm(Canvas canvas, SystemMetrics m, FrameTracker t) {
             float cw = 108 * dp, ch = 100 * dp, gap = 8 * dp;
             for (int i = 0; i < 8; i++) {
-                if (!canvasCardVisible(i)) continue;
+                if (!canvasCardVisible(i)) { cardRects[i] = null; continue; }
                 float x = (i % 4) * (cw + gap) + cardDX[i];
                 float y = (i / 4) * (ch + gap) + cardDY[i];
                 cardRects[i] = new RectF(x, y, x + cw, y + ch);
@@ -2133,6 +2133,13 @@ public final class WinlatorHUD {
                         if (dragCard >= 0) {
                             cardDX[dragCard] += (ev.getRawX() - downX) / hudScale;
                             cardDY[dragCard] += (ev.getRawY() - downY) / hudScale;
+                            // v4.0: 卡片拖动边界 clamp（至少 24dp 留在画布网格内，防止拖丢）
+                            float dcw = 108 * dp, dch = 100 * dp, dgap = 8 * dp, dkeep = 24 * dp;
+                            float x0 = (dragCard % 4) * (dcw + dgap), y0 = (dragCard / 4) * (dch + dgap);
+                            cardDX[dragCard] = Math.max(dkeep - dcw - x0,
+                                Math.min((4 * dcw + 3 * dgap) - dkeep - x0, cardDX[dragCard]));
+                            cardDY[dragCard] = Math.max(dkeep - dch - y0,
+                                Math.min((2 * dch + dgap) - dkeep - y0, cardDY[dragCard]));
                             downX = ev.getRawX(); downY = ev.getRawY();
                             invalidate();
                             return true;
