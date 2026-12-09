@@ -378,6 +378,8 @@ public final class WinlatorHUD {
 
     public static void setTargetPid(int pid) {
         sTargetPid = pid > 0 ? pid : -1;
+        // 切换目标后重置采样基线，避免跨 pid 差分产生脏数据
+        if (sMetrics != null) sMetrics.resetSamplingBaseline();
     }
 
     public static void setGameInfo(String engine, String resolution, String wineVersion) {
@@ -1924,6 +1926,15 @@ public final class WinlatorHUD {
                 }
             }
             cpuLoad = -1;
+        }
+
+        /** v4.0: 切换监控目标 pid 时重置采样基线 */
+        void resetSamplingBaseline() {
+            prevProcCpuTicks = -1;
+            prevProcWallMs = 0;
+            lastDiskRead = -1;
+            lastDiskWrite = -1;
+            lastDiskTime = 0;
         }
 
         private boolean readProcessCpuLoad() {
