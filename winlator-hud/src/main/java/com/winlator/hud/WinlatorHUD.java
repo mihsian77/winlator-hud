@@ -360,6 +360,22 @@ public final class WinlatorHUD {
      * 影响 CPU 负载与磁盘 IO 的采样口径：CPU 未指定时用自身进程；磁盘 IO 未指定时显示 N/A，
      * 不再读宿主进程数据冒充游戏数据。
      */
+    /** v4.0 F0: 形态预设 */
+    public static final int FORM_HANDHELD = 0;  // 掌机仪表
+    public static final int FORM_DRAWER = 1;    // 侧栏抽屉
+    public static final int FORM_CANVAS = 2;    // 模块画布
+    public static final int FORM_RIBBON = 3;    // 边缘遥测带
+
+    /** v4.0 F0: 单值开关：showFlag 传 SHOW_* 标志位；全部关闭时 HUD 自动隐藏 */
+    public static void setMetricVisible(int showFlag, boolean visible) {
+        if (sView != null) sView.setMetricVisible(showFlag, visible);
+    }
+
+    /** v4.0 F0: 应用形态预设（含形态优先裁剪值集） */
+    public static void setFormPreset(int form) {
+        if (sView != null) sView.setFormPreset(form);
+    }
+
     public static void setTargetPid(int pid) {
         sTargetPid = pid > 0 ? pid : -1;
     }
@@ -655,6 +671,37 @@ public final class WinlatorHUD {
         void restoreOffset(int x) { this.offsetX = x; invalidate(); }
         void setBgAlpha(int a) { this.bgAlpha = Math.max(0, Math.min(255, a)); invalidate(); savePrefs(); }
         void setOutlineIntensity(float f) { this.outlineIntensity = Math.max(0f, Math.min(1f, f)); invalidate(); savePrefs(); }
+        /** v4.0 F0: 单值开关（SHOW_* 标志位）；关闭后同组流式重排，整组空则撤胶囊 */
+        void setMetricVisible(int showFlag, boolean visible) {
+            showMask = visible ? (showMask | showFlag) : (showMask & ~showFlag);
+            setVisibility(showMask == 0 ? GONE : VISIBLE);
+            requestLayout(); invalidate();
+        }
+
+        /** v4.0 F0: 形态预设（形态优先裁剪：形态特色 > 指标数量） */
+        void setFormPreset(int form) {
+            int mask, d, o;
+            switch (form) {
+                case FORM_DRAWER: // 侧栏抽屉：帧质量+核心环境，竖排15值内
+                    mask = SHOW_FPS | SHOW_AVG_FPS | SHOW_1PC_LOW | SHOW_GPU_LOAD | SHOW_GPU_TEMP | SHOW_GPU_CLOCK
+                         | SHOW_CPU_LOAD | SHOW_CPU_TEMP | SHOW_CPU_CLOCK | SHOW_RAM | SHOW_BATTERY | SHOW_BAT_POWER;
+                    d = DENSITY_NORMAL; o = ORIENT_VERTICAL; break;
+                case FORM_CANVAS: // 模块画布：两行12值内
+                    mask = SHOW_FPS | SHOW_AVG_FPS | SHOW_1PC_LOW | SHOW_01PC_LOW | SHOW_GPU_LOAD | SHOW_GPU_TEMP
+                         | SHOW_CPU_LOAD | SHOW_CPU_TEMP | SHOW_RAM | SHOW_BATTERY | SHOW_BAT_POWER | SHOW_NETWORK;
+                    d = DENSITY_DETAILED; o = ORIENT_HORIZONTAL; break;
+                case FORM_RIBBON: // 边缘遥测带：贴边细带5值
+                    mask = SHOW_FPS | SHOW_GPU_LOAD | SHOW_CPU_LOAD | SHOW_RAM | SHOW_BAT_POWER;
+                    d = DENSITY_COMPACT; o = ORIENT_HORIZONTAL; break;
+                case FORM_HANDHELD: // 掌机仪表：8值内
+                default:
+                    mask = SHOW_FPS | SHOW_GPU_LOAD | SHOW_GPU_TEMP | SHOW_CPU_LOAD | SHOW_CPU_TEMP | SHOW_RAM | SHOW_BATTERY | SHOW_BAT_POWER;
+                    d = DENSITY_COMPACT; o = ORIENT_HORIZONTAL; break;
+            }
+            showMask = mask; density = d; orientation = o;
+            setVisibility(showMask == 0 ? GONE : VISIBLE);
+            requestLayout(); invalidate(); savePrefs();
+        }
         int getDensity() { return density; }
         int getOrientation() { return orientation; }
         int getOffsetX() { return (int)offsetX; }
@@ -733,45 +780,93 @@ public final class WinlatorHUD {
             }
         }
 
-        /** v3.9: 测量内容宽度（背景贴合内容） */
+        // ==================== v4.0 F0 布局引擎 ====================
+        // 值是布局原子：每个原子 = 分组 + 显示内容 + 实测宽度。
+        // 关闭一个值 → 原子移除 → 同组流式重排 → 整组空则胶囊消失；全部关闭 → HUD 隐藏。
+
+        private static final int G_FRAME = 0, G_GPU = 1, G_CPU = 2, G_MEM = 3, G_POWER = 4, G_ENV = 5;
+
+        private static final class Atom {
+            final int row, group, color, size, showAny;
+            final String label, value;
+            Atom(int row, int group, String label, String value, int color, int size, int showAny) {
+                this.row = row; this.group = group; this.label = label; this.value = value;
+                this.color = color; this.size = size; this.showAny = showAny;
+            }
+        }
+
+        private String gpuVal(SystemMetrics m) {
+            StringBuilder v = new StringBuilder(24);
+            if (has(SHOW_GPU_LOAD)) v.append(m.gpuLoad >= 0 ? m.gpuLoad + "%" : "-");
+            if (has(SHOW_GPU_TEMP)) { if (v.length() > 0) v.append(' '); v.append(m.gpuTemp >= 0 ? fmt1(m.gpuTemp) + "°C" : "-"); }
+            if (has(SHOW_GPU_CLOCK)) { if (v.length() > 0) v.append(' '); v.append(m.gpuClock >= 0 ? m.gpuClock + "MHz" : "-"); }
+            if (has(SHOW_VRAM) && m.vramGib >= 0) { if (v.length() > 0) v.append(' '); v.append(fmt1(m.vramGib) + "G"); }
+            return v.length() > 0 ? v.toString() : "-";
+        }
+
+        private String cpuVal(SystemMetrics m) {
+            StringBuilder v = new StringBuilder(24);
+            if (has(SHOW_CPU_LOAD)) v.append(m.cpuLoad >= 0 ? m.cpuLoad + "%" : "-");
+            if (has(SHOW_CPU_TEMP)) { if (v.length() > 0) v.append(' '); v.append(m.cpuTemp >= 0 ? fmt1(m.cpuTemp) + "°C" : "-"); }
+            if (has(SHOW_CPU_CLOCK)) { if (v.length() > 0) v.append(' '); v.append(m.cpuClock >= 0 ? (m.cpuClock / 1000f) + "GHz" : "-"); }
+            return v.length() > 0 ? v.toString() : "-";
+        }
+
+        private String batVal(SystemMetrics m) {
+            StringBuilder v = new StringBuilder(24);
+            if (has(SHOW_BATTERY)) {
+                v.append(m.batPercent + "%");
+                if (m.batTemp >= 0) v.append(' ').append(fmt1(m.batTemp)).append("°C");
+            }
+            if (has(SHOW_BAT_POWER)) { if (v.length() > 0) v.append(' '); v.append(m.batPower >= 0 ? fmt1(m.batPower) + "W" : "-"); }
+            if (has(SHOW_BAT_TIME) && m.batTimeMin >= 0) { if (v.length() > 0) v.append(' '); v.append(fmtTime((int) m.batTimeMin)); }
+            return v.length() > 0 ? v.toString() : "-";
+        }
+
+        /** 横向模式原子表（row 0/1；紧凑/标准单行，详细/MEGA 两行） */
+        private java.util.ArrayList<Atom> buildHAtoms(SystemMetrics m, FrameTracker t) {
+            java.util.ArrayList<Atom> a = new java.util.ArrayList<Atom>(16);
+            if (density == DENSITY_COMPACT) {
+                a.add(new Atom(0, G_FRAME, L("FPS"), fpsText(t, false), fpsColor(displayFps(t)), fpsTextSize, SHOW_FPS));
+                a.add(new Atom(0, G_GPU, L("GPU"), m.gpuLoad >= 0 ? m.gpuLoad + "%" : "-", C_GPU, textSize, SHOW_GPU_LOAD));
+                a.add(new Atom(0, G_CPU, L("CPU"), m.cpuLoad >= 0 ? m.cpuLoad + "%" : "-", C_CPU, textSize, SHOW_CPU_LOAD));
+                a.add(new Atom(0, G_MEM, L("RAM"), m.ramPercent + "%", C_RAM, textSize, SHOW_RAM));
+                a.add(new Atom(0, G_POWER, L("功耗"), m.batPower >= 0 ? fmt1(m.batPower) + "W" : "-", C_BAT, textSize, SHOW_BAT_POWER));
+                a.add(new Atom(0, G_CPU, L("处理器"), m.cpuTemp >= 0 ? fmt1(m.cpuTemp) + "°C" : "-", C_CPU, textSize, SHOW_CPU_TEMP));
+                a.add(new Atom(0, G_POWER, L("电池"), m.batTemp >= 0 ? fmt1(m.batTemp) + "°C" : "-", C_BAT, textSize, SHOW_BATTERY));
+            } else if (density == DENSITY_NORMAL) {
+                a.add(new Atom(0, G_FRAME, L("FPS"), fpsText(t, true) + " " + fmt1(t.frameTime) + "ms", fpsColor(displayFps(t)), fpsTextSize, SHOW_FPS));
+                a.add(new Atom(0, G_GPU, L("GPU"), gpuVal(m), C_GPU, textSize, SHOW_GPU_LOAD | SHOW_GPU_TEMP | SHOW_GPU_CLOCK | SHOW_VRAM));
+                a.add(new Atom(0, G_CPU, L("CPU"), cpuVal(m), C_CPU, textSize, SHOW_CPU_LOAD | SHOW_CPU_TEMP | SHOW_CPU_CLOCK));
+                a.add(new Atom(0, G_MEM, L("RAM"), fmt1(m.ramGib) + "G" + (has(SHOW_SWAP) && m.swapGib >= 0 ? " S:" + fmt1(m.swapGib) + "G" : ""), C_RAM, textSize, SHOW_RAM));
+                a.add(new Atom(0, G_POWER, L("BAT"), batVal(m), C_BAT, textSize, SHOW_BATTERY | SHOW_BAT_POWER | SHOW_BAT_TIME));
+                a.add(new Atom(0, G_FRAME, L("1%"), fmt0(t.low1), C_DIM, textSize, SHOW_1PC_LOW));
+            } else {
+                // DETAILED / MEGA: row0 帧质量组，row1 环境组
+                a.add(new Atom(0, G_FRAME, L("FPS"), fpsText(t, true) + " " + fmt1(t.frameTime) + "ms", fpsColor(displayFps(t)), fpsTextSize, SHOW_FPS));
+                a.add(new Atom(0, G_FRAME, L("AVG"), fmt(t.avgFps), C_DIM, textSize, SHOW_AVG_FPS));
+                a.add(new Atom(0, G_FRAME, L("1%"), fmt0(t.low1), C_DIM, textSize, SHOW_1PC_LOW));
+                a.add(new Atom(0, G_FRAME, L("0.1%"), fmt0(t.low01), C_DIM, textSize, SHOW_01PC_LOW));
+                a.add(new Atom(1, G_GPU, L("GPU"), gpuVal(m), C_GPU, textSize, SHOW_GPU_LOAD | SHOW_GPU_TEMP | SHOW_GPU_CLOCK | SHOW_VRAM));
+                a.add(new Atom(1, G_CPU, L("CPU"), cpuVal(m), C_CPU, textSize, SHOW_CPU_LOAD | SHOW_CPU_TEMP | SHOW_CPU_CLOCK));
+                a.add(new Atom(1, G_MEM, L("RAM"), fmt1(m.ramGib) + "G" + (has(SHOW_SWAP) && m.swapGib >= 0 ? " S:" + fmt1(m.swapGib) + "G" : ""), C_RAM, textSize, SHOW_RAM));
+                a.add(new Atom(1, G_POWER, L("BAT"), batVal(m), C_BAT, textSize, SHOW_BATTERY | SHOW_BAT_POWER | SHOW_BAT_TIME));
+                if (has(SHOW_NETWORK) && m.netValid) a.add(new Atom(1, G_ENV, L("NET"), fmt1(m.netDownKB) + "↓ " + fmt1(m.netUpKB) + "↑", C_DIM, textSize, SHOW_NETWORK));
+                if (has(SHOW_ENGINE) && !sEngine.isEmpty()) a.add(new Atom(1, G_ENV, "", sEngine, C_DIM, textSize, SHOW_ENGINE));
+                if (has(SHOW_EXE_NAME) && !m.exeName.isEmpty()) a.add(new Atom(1, G_ENV, "", m.exeName, C_DIM, textSize, SHOW_EXE_NAME));
+                if (density == DENSITY_MEGA && has(SHOW_DX_VERSION) && !sDxVersion.isEmpty()) a.add(new Atom(1, G_ENV, L("DX"), sDxVersion, C_DIM, textSize, SHOW_DX_VERSION));
+                if (has(SHOW_DURATION)) a.add(new Atom(1, G_ENV, "", fmtDuration(t.elapsedSec), C_DIM, textSize, SHOW_DURATION));
+            }
+            return a;
+        }
+
+        /** v3.9: 测量内容宽度（背景贴合内容）；v4.0 F0: 与绘制共用原子表，跳过关闭值 */
         private int measureContentWidth() {
             if (sMetrics == null || sTracker == null) return 400;
-            SystemMetrics m = sMetrics;
-            FrameTracker t = sTracker;
-            paint.setTypeface(Typeface.MONOSPACE);
-            if (orientation == ORIENT_HORIZONTAL) {
-                float x = 0;
-                if (density == DENSITY_COMPACT) {
-                    x = itemW(x, L("FPS"), String.valueOf((int)displayFps(t)), fpsTextSize);
-                    x = itemW(x, L("GPU"), m.gpuLoad >= 0 ? m.gpuLoad + "%" : "-", textSize);
-                    x = itemW(x, L("CPU"), m.cpuLoad >= 0 ? m.cpuLoad + "%" : "-", textSize);
-                    x = itemW(x, L("RAM"), m.ramPercent + "%", textSize);
-                    x = itemW(x, L("功耗"), m.batPower >= 0 ? fmt1(m.batPower) + "W" : "-", textSize);
-                    x = itemW(x, L("处理器"), m.cpuTemp >= 0 ? fmt1(m.cpuTemp) + "°C" : "-", textSize);
-                    x = itemW(x, L("电池"), m.batTemp >= 0 ? fmt1(m.batTemp) + "°C" : "-", textSize);
-                } else if (density == DENSITY_NORMAL) {
-                    x = itemW(x, L("FPS"), (int)displayFps(t) + " " + fmt1(t.frameTime) + "ms", fpsTextSize);
-                    x = itemW(x, L("GPU"), (m.gpuLoad>=0?m.gpuLoad+"%":"-")+" "+(m.gpuTemp>=0?m.gpuTemp+"°C":"-")+" "+(m.gpuClock>=0?m.gpuClock+"MHz":"-"), textSize);
-                    x = itemW(x, L("CPU"), (m.cpuLoad>=0?m.cpuLoad+"%":"-")+" "+(m.cpuTemp>=0?m.cpuTemp+"°C":"-")+" "+(m.cpuClock>=0?(m.cpuClock/1000f)+"GHz":"-"), textSize);
-                    x = itemW(x, L("RAM"), fmt1(m.ramGib)+"G", textSize);
-                    x = itemW(x, L("BAT"), m.batPercent+"% "+(m.batTemp>=0?m.batTemp+"°C":"-")+" "+(m.batPower>=0?fmt1(m.batPower)+"W":"-"), textSize);
-                    x = itemW(x, L("1%"), fmt0(t.low1), textSize);
-                } else {
-                    // DETAILED / MEGA: 取两行最大宽
-                    float x1 = 0, x2 = 0;
-                    x1 = itemW(x1, L("FPS"), (int)displayFps(t)+" "+fmt1(t.frameTime)+"ms", fpsTextSize);
-                    x1 = itemW(x1, L("AVG"), fmt(t.avgFps), textSize);
-                    x1 = itemW(x1, L("1%"), fmt0(t.low1), textSize);
-                    x1 = itemW(x1, L("0.1%"), fmt0(t.low01), textSize);
-                    x2 = itemW(x2, L("GPU"), (m.gpuLoad>=0?m.gpuLoad+"%":"-")+" "+(m.gpuTemp>=0?m.gpuTemp+"°C":"-")+" "+(m.gpuClock>=0?m.gpuClock+"MHz":"-")+" "+(m.vramGib>=0?fmt1(m.vramGib)+"G":""), textSize);
-                    x2 = itemW(x2, L("CPU"), (m.cpuLoad>=0?m.cpuLoad+"%":"-")+" "+(m.cpuTemp>=0?m.cpuTemp+"°C":"-")+" "+(m.cpuClock>=0?(m.cpuClock/1000f)+"GHz":"-"), textSize);
-                    x2 = itemW(x2, L("RAM"), fmt1(m.ramGib)+"G", textSize);
-                    x2 = itemW(x2, L("BAT"), m.batPercent+"% "+(m.batPower>=0?fmt1(m.batPower)+"W":"-"), textSize);
-                    x = Math.max(x1, x2);
-                }
-                return (int)x;
-            } else {
-                // 竖向：label 42dp + 最大值宽
+            if (orientation == ORIENT_VERTICAL) {
+                SystemMetrics m = sMetrics;
+                FrameTracker t = sTracker;
+                paint.setTypeface(Typeface.MONOSPACE);
                 float maxValW = 0;
                 paint.setTextSize(textSize);
                 String[] vals = {
@@ -787,8 +882,24 @@ public final class WinlatorHUD {
                 }
                 return (int)(42 * dp + maxValW);
             }
+            java.util.ArrayList<Atom> atoms = buildHAtoms(sMetrics, sTracker);
+            paint.setTypeface(Typeface.MONOSPACE);
+            int rows = (density == DENSITY_COMPACT || density == DENSITY_NORMAL) ? 1 : 2;
+            float maxW = 0;
+            for (int r = 0; r < rows; r++) {
+                float x = 0;
+                int lastGroup = -1;
+                for (int i = 0; i < atoms.size(); i++) {
+                    Atom at = atoms.get(i);
+                    if (at.row != r || (showMask & at.showAny) == 0) continue;
+                    if (lastGroup != -1 && at.group != lastGroup) x += 5 * dp; // 胶囊间隙
+                    x = itemW(x, at.label, at.value, at.size);
+                    lastGroup = at.group;
+                }
+                if (x > maxW) maxW = x;
+            }
+            return (int)maxW;
         }
-
         /** v3.9: 计算单个 item 宽度（与 drawHudItem 一致） */
         private float itemW(float x, String label, String value, int size) {
             paint.setTextSize(size);
@@ -802,6 +913,7 @@ public final class WinlatorHUD {
 
         protected void onDraw(Canvas canvas) {
             if (sMetrics == null || sTracker == null) return;
+            if (!selfCheckMode && showMask == 0) return; // v4.0 F0: 全部值关闭 = 隐藏
             SystemMetrics m = sMetrics;
             FrameTracker t = sTracker;
 
@@ -941,88 +1053,60 @@ public final class WinlatorHUD {
 
         // ==================== 横向横条绘制 ====================
         private void drawHorizontal(Canvas canvas, SystemMetrics m, FrameTracker t, int availW) {
-            float x = 0;
-            float y = 0;
             paint.setTypeface(Typeface.MONOSPACE);
-
-            if (density == DENSITY_COMPACT) {
-                x = drawHudItem(canvas, x, y, L("FPS"), fpsText(t, false), fpsColor(displayFps(t)), fpsTextSize);
-                x = drawHudItem(canvas, x, y, L("GPU"), m.gpuLoad >= 0 ? m.gpuLoad + "%" : "-", C_GPU);
-                x = drawHudItem(canvas, x, y, L("CPU"), m.cpuLoad >= 0 ? m.cpuLoad + "%" : "-", C_CPU);
-                x = drawHudItem(canvas, x, y, L("RAM"), m.ramPercent + "%", C_RAM);
-                x = drawHudItem(canvas, x, y, L("功耗"), m.batPower >= 0 ? fmt1(m.batPower) + "W" : "-", C_BAT);
-                x = drawHudItem(canvas, x, y, L("处理器"), m.cpuTemp >= 0 ? fmt1(m.cpuTemp) + "°C" : "-", C_CPU);
-                x = drawHudItem(canvas, x, y, L("电池"), m.batTemp >= 0 ? fmt1(m.batTemp) + "°C" : "-", C_BAT);
-            } else if (density == DENSITY_NORMAL) {
-                x = drawHudItem(canvas, x, y, L("FPS"), fpsText(t, true) + " " + fmt1(t.frameTime) + "ms", fpsColor(displayFps(t)), fpsTextSize);
-                x = drawHudItem(canvas, x, y, L("GPU"),
-                        (m.gpuLoad >= 0 ? m.gpuLoad + "%" : "-") + " " +
-                        (m.gpuTemp >= 0 ? fmt1(m.gpuTemp) + "°C" : "-") + " " +
-                        (m.gpuClock >= 0 ? m.gpuClock + "MHz" : "-"), C_GPU);
-                x = drawHudItem(canvas, x, y, L("CPU"),
-                        (m.cpuLoad >= 0 ? m.cpuLoad + "%" : "-") + " " +
-                        (m.cpuTemp >= 0 ? fmt1(m.cpuTemp) + "°C" : "-") + " " +
-                        (m.cpuClock >= 0 ? (m.cpuClock / 1000f) + "GHz" : "-"), C_CPU);
-                x = drawHudItem(canvas, x, y, L("RAM"), fmt1(m.ramGib) + "G", C_RAM);
-                x = drawHudItem(canvas, x, y, L("BAT"),
-                        m.batPercent + "% " +
-                        (m.batTemp >= 0 ? fmt1(m.batTemp) + "°C" : "-") + " " +
-                        (m.batPower >= 0 ? fmt1(m.batPower) + "W" : "-"), C_BAT);
-                x = drawHudItem(canvas, x, y, L("1%"), fmt0(t.low1), C_DIM);
-            } else {
-                // DETAILED / MEGA: 两行
-                paint.setTextSize(textSize);
-                x = 0;
-                x = drawHudItem(canvas, x, y, L("FPS"), fpsText(t, true) + " " + fmt1(t.frameTime) + "ms", fpsColor(displayFps(t)), fpsTextSize);
-                x = drawHudItem(canvas, x, y, L("AVG"), fmt(t.avgFps), C_DIM);
-                x = drawHudItem(canvas, x, y, L("1%"), fmt0(t.low1), C_DIM);
-                x = drawHudItem(canvas, x, y, L("0.1%"), fmt0(t.low01), C_DIM);
-                if (has(SHOW_GRAPH)) {
-                    float gx = x + pad;
-                    float gw = availW - gx - pad;
-                    if (gw > 40) drawGraph(canvas, gx, y + rowH - graphH - 2, gw, graphH, t);
+            java.util.ArrayList<Atom> atoms = buildHAtoms(m, t);
+            int rows = (density == DENSITY_COMPACT || density == DENSITY_NORMAL) ? 1 : 2;
+            float y = 0;
+            for (int r = 0; r < rows; r++) {
+                // 收集本行可见原子与宽度（与 measureContentWidth 同源）
+                java.util.ArrayList<Atom> row = new java.util.ArrayList<Atom>(12);
+                java.util.ArrayList<float[]> spans = new java.util.ArrayList<float[]>(12); // {startX, endX}
+                float x = 0;
+                int lastGroup = -1;
+                for (int i = 0; i < atoms.size(); i++) {
+                    Atom at = atoms.get(i);
+                    if (at.row != r || (showMask & at.showAny) == 0) continue;
+                    if (lastGroup != -1 && at.group != lastGroup) x += 5 * dp; // 胶囊间隙
+                    float start = x;
+                    x = itemW(x, at.label, at.value, at.size);
+                    row.add(at);
+                    spans.add(new float[] { start, x });
+                    lastGroup = at.group;
+                }
+                // 分组胶囊底（同组连续原子画一段圆角底）
+                int gi = 0;
+                while (gi < row.size()) {
+                    int gj = gi;
+                    while (gj + 1 < row.size() && row.get(gj + 1).group == row.get(gi).group) gj++;
+                    float gs = spans.get(gi)[0] - 2 * dp;
+                    float ge = spans.get(gj)[1] - 5 * dp;
+                    bgPaint.setColor(0x22FFFFFF);
+                    canvas.drawRoundRect(new RectF(gs, y + 1.5f * dp, ge, y + rowH - 1.5f * dp), 3 * dp, 3 * dp, bgPaint);
+                    gi = gj + 1;
+                }
+                // 文本（组内加分隔线，组间留白）
+                for (int i = 0; i < row.size(); i++) {
+                    Atom at = row.get(i);
+                    boolean sep = (i + 1 < row.size()) && row.get(i + 1).group == at.group;
+                    float nx = drawHudItem(canvas, spans.get(i)[0], y, at.label, at.value, at.color, at.size, sep);
+                    if (r == 0 && has(SHOW_GRAPH) && density != DENSITY_COMPACT && i == row.size() - 1) {
+                        float gx = nx + pad;
+                        float gw = availW - gx - pad;
+                        if (gw > 40) drawGraph(canvas, gx, y + rowH - graphH - 2, gw, graphH, t);
+                    }
                 }
                 y += rowH;
-                x = 0;
-                x = drawHudItem(canvas, x, y, L("GPU"),
-                        (m.gpuLoad >= 0 ? m.gpuLoad + "%" : "-") + " " +
-                        (m.gpuTemp >= 0 ? fmt1(m.gpuTemp) + "°C" : "-") + " " +
-                        (m.gpuClock >= 0 ? m.gpuClock + "MHz" : "-") + " " +
-                        (m.vramGib >= 0 ? fmt1(m.vramGib) + "G" : "-"), C_GPU);
-                x = drawHudItem(canvas, x, y, L("CPU"),
-                        (m.cpuLoad >= 0 ? m.cpuLoad + "%" : "-") + " " +
-                        (m.cpuTemp >= 0 ? fmt1(m.cpuTemp) + "°C" : "-") + " " +
-                        (m.cpuClock >= 0 ? (m.cpuClock / 1000f) + "GHz" : "-"), C_CPU);
-                x = drawHudItem(canvas, x, y, L("RAM"), fmt1(m.ramGib) + "G" + (has(SHOW_SWAP) && m.swapGib >= 0 ? " S:" + fmt1(m.swapGib) + "G" : ""), C_RAM);
-                x = drawHudItem(canvas, x, y, L("BAT"),
-                        m.batPercent + "% " +
-                        (m.batTemp >= 0 ? fmt1(m.batTemp) + "°C" : "-") + " " +
-                        (m.batPower >= 0 ? fmt1(m.batPower) + "W" : "-") +
-                        (has(SHOW_BAT_TIME) && m.batTimeMin >= 0 ? " " + fmtTime((int)m.batTimeMin) : ""), C_BAT);
-                if (has(SHOW_NETWORK) && m.netValid) {
-                    x = drawHudItem(canvas, x, y, L("NET"), fmt1(m.netDownKB) + "↓ " + fmt1(m.netUpKB) + "↑", C_DIM);
-                }
-                if (has(SHOW_ENGINE) && !sEngine.isEmpty()) {
-                    x = drawHudItem(canvas, x, y, "", sEngine, C_DIM);
-                }
-                if (has(SHOW_EXE_NAME) && !m.exeName.isEmpty()) {
-                    x = drawHudItem(canvas, x, y, "", m.exeName, C_DIM);
-                }
-                // MEGA 专属：DX 版本
-                if (density == DENSITY_MEGA && has(SHOW_DX_VERSION) && !sDxVersion.isEmpty()) {
-                    x = drawHudItem(canvas, x, y, L("DX"), sDxVersion, C_DIM);
-                }
-                if (has(SHOW_DURATION)) {
-                    x = drawHudItem(canvas, x, y, "", fmtDuration(t.elapsedSec), C_DIM);
-                }
             }
         }
-
         private float drawHudItem(Canvas canvas, float x, float y, String label, String value, int color) {
             return drawHudItem(canvas, x, y, label, value, color, textSize);
         }
 
         private float drawHudItem(Canvas canvas, float x, float y, String label, String value, int color, int size) {
+            return drawHudItem(canvas, x, y, label, value, color, size, true);
+        }
+
+        private float drawHudItem(Canvas canvas, float x, float y, String label, String value, int color, int size, boolean sep) {
             paint.setTextSize(size);
             float lx = x;
             if (!label.isEmpty()) {
@@ -1045,7 +1129,7 @@ public final class WinlatorHUD {
             float w = paint.measureText(drawVal);
             float ret = lx + w + 10 * dp;
             // v3.9: 横向分隔线
-            if (orientation == ORIENT_HORIZONTAL && !label.isEmpty()) {
+            if (sep && orientation == ORIENT_HORIZONTAL && !label.isEmpty()) {
                 paint.setColor(0x33FFFFFF);
                 canvas.drawLine(ret - 5 * dp, y + 3 * dp, ret - 5 * dp, y + rowH - 3 * dp, paint);
             }
