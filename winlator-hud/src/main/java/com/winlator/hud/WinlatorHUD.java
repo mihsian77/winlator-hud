@@ -1,5 +1,5 @@
 /*
- * WinlatorHUD v3.8 — Winlator 专用性能监控叠加层
+ * WinlatorHUD v4.0 — Winlator 专用性能监控叠加层
  *
  * 基于 Android View 渲染管线，零 Vulkan layer 依赖，零闪烁。
  * 横向顶部横条 + 竖向侧边紧凑面板，各 4 级密度（精简/标准/详细/MEGA）。
