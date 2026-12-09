@@ -79,6 +79,7 @@ public final class WinlatorHUD {
     private static final String KEY_OFFSET_X = "offset_x";
     private static final String KEY_BG_ALPHA = "bg_alpha";
     private static final String KEY_OUTLINE = "outline_intensity";
+    private static final String KEY_SHOW_MASK = "show_mask";
 
     // ==================== 显示元素位掩码 ====================
     public static final int SHOW_FPS          = 1 << 0;
@@ -296,6 +297,8 @@ public final class WinlatorHUD {
         if (savedOrient == ORIENT_HORIZONTAL || savedOrient == ORIENT_VERTICAL) {
             orientation = savedOrient;
         }
+        int savedMask = sPrefs.getInt(KEY_SHOW_MASK, -1);
+        if (savedMask > 0) showMask = savedMask;
 
         sTracker = new FrameTracker();
         sMetrics = new SystemMetrics(activity);
@@ -577,6 +580,7 @@ public final class WinlatorHUD {
             ed.putInt(KEY_OFFSET_X, sView.getOffsetX());
             ed.putInt(KEY_BG_ALPHA, sView.getBgAlpha());
             ed.putFloat(KEY_OUTLINE, sView.getOutlineIntensity());
+            ed.putInt(KEY_SHOW_MASK, sView.getShowMask());
             ed.apply();
         }
         sRunning = false;
@@ -705,6 +709,7 @@ public final class WinlatorHUD {
             requestLayout(); invalidate(); savePrefs();
         }
         int getDensity() { return density; }
+        int getShowMask() { return showMask; }
         int getOrientation() { return orientation; }
         int getOffsetX() { return (int)offsetX; }
         int getBgAlpha() { return bgAlpha; }
@@ -718,6 +723,7 @@ public final class WinlatorHUD {
                 ed.putInt(KEY_OFFSET_X, (int)offsetX);
                 ed.putInt(KEY_BG_ALPHA, bgAlpha);
                 ed.putFloat(KEY_OUTLINE, outlineIntensity);
+                ed.putInt(KEY_SHOW_MASK, showMask);
                 ed.apply();
             }
         }
