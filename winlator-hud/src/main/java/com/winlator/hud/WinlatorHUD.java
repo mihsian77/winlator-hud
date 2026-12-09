@@ -369,6 +369,11 @@ public final class WinlatorHUD {
     public static final int FORM_CANVAS = 2;    // 模块画布
     public static final int FORM_RIBBON = 3;    // 边缘遥测带
 
+    /** v4.0 F1: 低透明度文字光晕开关（默认开；背景低于 30%/10% 两档自动加强） */
+    public static void setGlowEnabled(boolean enabled) {
+        if (sView != null) sView.setGlowEnabled(enabled);
+    }
+
     /** v4.0 F0: 单值开关：showFlag 传 SHOW_* 标志位；全部关闭时 HUD 自动隐藏 */
     public static void setMetricVisible(int showFlag, boolean visible) {
         if (sView != null) sView.setMetricVisible(showFlag, visible);
@@ -607,6 +612,7 @@ public final class WinlatorHUD {
         private boolean selfCheckMode = false; // v3.8: 数据源自检面板
         private int bgAlpha = 0xCC;
         private float outlineIntensity = 0.4f;
+        private boolean glowEnabled = true; // v4.0 F1: 低透明度文字光晕
 
         private float dp;
         private int textSize;
@@ -677,6 +683,7 @@ public final class WinlatorHUD {
         void restoreOffset(int x) { this.offsetX = x; invalidate(); }
         void setBgAlpha(int a) { this.bgAlpha = Math.max(0, Math.min(255, a)); invalidate(); savePrefs(); }
         void setOutlineIntensity(float f) { this.outlineIntensity = Math.max(0f, Math.min(1f, f)); invalidate(); savePrefs(); }
+        void setGlowEnabled(boolean b) { this.glowEnabled = b; invalidate(); }
         /** v4.0 F0: 单值开关（SHOW_* 标志位）；关闭后同组流式重排，整组空则撤胶囊 */
         void setMetricVisible(int showFlag, boolean visible) {
             showMask = visible ? (showMask | showFlag) : (showMask & ~showFlag);
@@ -1116,6 +1123,10 @@ public final class WinlatorHUD {
 
         private float drawHudItem(Canvas canvas, float x, float y, String label, String value, int color, int size, boolean sep) {
             paint.setTextSize(size);
+            // v4.0 F1: HUD 背景低于 30% 时加文字光晕，低于 10% 再加强一档
+            if (glowEnabled && bgAlpha < 0x4D) {
+                paint.setShadowLayer(bgAlpha < 0x1A ? 3 * dp : 2 * dp, 0, 0, 0x99000000);
+            }
             float lx = x;
             if (!label.isEmpty()) {
                 paint.setColor(C_LABEL);
@@ -1141,6 +1152,7 @@ public final class WinlatorHUD {
                 paint.setColor(0x33FFFFFF);
                 canvas.drawLine(ret - 5 * dp, y + 3 * dp, ret - 5 * dp, y + rowH - 3 * dp, paint);
             }
+            paint.clearShadowLayer();
             return ret;
         }
 
