@@ -374,6 +374,11 @@ public final class WinlatorHUD {
     public static final int SKIN_NEON = 1;
     public static final int SKIN_MONO = 2;
 
+    /** v4.0 F2: 拖动移动开关（默认关，防游戏误触；双击切换横竖、单击切密度不受影响） */
+    public static void setHudMovable(boolean movable) {
+        if (sView != null) sView.setHudMovable(movable);
+    }
+
     /** v4.0 F3: 整体缩放 0.6-1.4 */
     public static void setHudScale(float scale) {
         if (sView != null) sView.setHudScale(scale);
@@ -640,6 +645,7 @@ public final class WinlatorHUD {
         private boolean glowEnabled = true; // v4.0 F1: 低透明度文字光晕
         private float hudScale = 1f;        // v4.0 F3: 整体缩放 0.6-1.4
         private int skin = SKIN_CLASSIC;    // v4.0 F3: 皮肤
+        private boolean movable = false;    // v4.0 F2: 拖动移动开关（默认关，防游戏误触）
 
         private float dp;
         private int textSize;
@@ -711,6 +717,8 @@ public final class WinlatorHUD {
         void setBgAlpha(int a) { this.bgAlpha = Math.max(0, Math.min(255, a)); invalidate(); savePrefs(); }
         void setOutlineIntensity(float f) { this.outlineIntensity = Math.max(0f, Math.min(1f, f)); invalidate(); savePrefs(); }
         void setGlowEnabled(boolean b) { this.glowEnabled = b; invalidate(); }
+        /** v4.0 F2: 拖动移动开关（默认关）；双击切换横竖不受影响 */
+        void setHudMovable(boolean b) { this.movable = b; }
         /** v4.0 F3: 整体缩放（0.6-1.4） */
         void setHudScale(float s) { this.hudScale = Math.max(0.6f, Math.min(1.4f, s)); requestLayout(); invalidate(); }
         /** v4.0 F3: 皮肤（SKIN_CLASSIC / SKIN_NEON / SKIN_MONO） */
@@ -1489,10 +1497,10 @@ public final class WinlatorHUD {
                     dragging = false;
                     return true;
                 case MotionEvent.ACTION_MOVE:
-                    if (!locked && !dragging && Math.abs(ev.getRawX() - downX) > TOUCH_SLOP * dp) {
+                    if (!locked && movable && !dragging && Math.abs(ev.getRawX() - downX) > TOUCH_SLOP * dp) {
                         dragging = true;
                     }
-                    if (!locked && dragging) {
+                    if (!locked && movable && dragging) {
                         offsetX += ev.getRawX() - downX;
                         downX = ev.getRawX();
                         downY = ev.getRawY();
