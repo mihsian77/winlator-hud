@@ -4,6 +4,11 @@
  * 基于 Android View 渲染管线，零 Vulkan layer 依赖，零闪烁。
  * 横向顶部横条 + 竖向侧边紧凑面板，各 4 级密度（精简/标准/详细/MEGA）。
  *
+ * v4.0 变更:
+ *   - 帧率单源：显示值统一取 FrameTracker.displayFps()，setPresentedFps() 降为兼容转发
+ *   - CPU 负载进程口径：/proc/<pid>/stat utime+stime 对墙钟差值，setTargetPid() 指定目标
+ *   - 磁盘 I/O 按目标进程读取，未指定 pid 显示 N/A
+ *
  * v3.8 变更:
  *   - 数据源自检面板：13个数据源绿/黄/红状态指示灯，可视化显示哪些读到/被拦
  *   - 公共 API: toggleSelfCheck() / setSelfCheckEnabled() / buildSelfCheckReport()
@@ -244,6 +249,9 @@ public final class WinlatorHUD {
 
     private static volatile float sPresentedFps = 0f;
 
+    // v4.0: 监控目标进程 pid（CPU 负载口径 / 磁盘 IO 口径），未指定时为 -1
+    private static volatile int sTargetPid = -1;
+
     // v3.3: 性能记录
     private static RecordingSession sRecording;
     private static long sRecordIntervalMs = 1000;
@@ -336,6 +344,15 @@ public final class WinlatorHUD {
     public static void setPresentedFps(float fps) {
         sPresentedFps = fps > 0 ? fps : 0f;
         if (sTracker != null) sTracker.setExternalFps(fps);
+    }
+
+    /**
+     * v4.0: 指定监控目标进程 pid（游戏子进程）。
+     * 影响 CPU 负载与磁盘 IO 的采样口径：CPU 未指定时用自身进程；磁盘 IO 未指定时显示 N/A，
+     * 不再读宿主进程数据冒充游戏数据。
+     */
+    public static void setTargetPid(int pid) {
+        sTargetPid = pid > 0 ? pid : -1;
     }
 
     public static void setGameInfo(String engine, String resolution, String wineVersion) {
@@ -1525,12 +1542,12 @@ public final class WinlatorHUD {
         int thermalStatus = 0;
         private static final String[] THERMAL_LABELS = {"", "LIGHT", "MOD", "SEVERE", "CRIT", "EMERG", "SHUT"};
 
-        // v3.6: 磁盘 I/O（/proc/self/io，尽力而为）
+        // v3.6: 磁盘 I/O（v4.0 起按目标进程 /proc/<pid>/io 读取，未指定 pid 显示 N/A）
         float diskReadKBs = -1, diskWriteKBs = -1;
         private long lastDiskRead = -1, lastDiskWrite = -1, lastDiskTime = 0;
 
-        private long prevCpuTotal = 0, prevCpuIdle = 0;
-        private boolean cpuWarmed = false;
+        private long prevProcCpuTicks = -1;
+        private long prevProcWallMs = 0;
         private int[] maxCoreClock = new int[coreCount];
         private boolean maxClockReady = false;
 
@@ -1794,31 +1811,10 @@ public final class WinlatorHUD {
             );
         }
 
+        // v4.0: CPU 负载改进程口径——/proc/<pid>/stat 的 utime+stime 对墙钟差值，
+        // 默认自身进程，setTargetPid() 可指定游戏子进程；多线程进程占比截断到 0-100 显示。
         private void readCpuLoad() {
-            try {
-                String line = readFirstLine("/proc/stat");
-                if (line != null && line.startsWith("cpu ")) {
-                    String[] parts = line.trim().split("\\s+");
-                    long total = 0, idle = 0;
-                    for (int i = 1; i < parts.length; i++) total += Long.parseLong(parts[i]);
-                    idle = Long.parseLong(parts[4]);
-                    if (cpuWarmed && prevCpuTotal > 0) {
-                        long dt = total - prevCpuTotal;
-                        long di = idle - prevCpuIdle;
-                        if (dt > 0) {
-                            cpuLoad = (int)(100 * (dt - di) / dt);
-                            prevCpuIdle = idle;
-                            prevCpuTotal = total;
-                            cpuWarmed = true;
-                            return;
-                        }
-                    }
-                    prevCpuIdle = idle;
-                    prevCpuTotal = total;
-                    cpuWarmed = true;
-                }
-            } catch (Exception e) { /* fall through */ }
-
+            if (readProcessCpuLoad()) return;
             if (maxClockReady) {
                 int sum = 0, counted = 0;
                 for (int i = 0; i < coreCount; i++) {
@@ -1833,6 +1829,31 @@ public final class WinlatorHUD {
                 }
             }
             cpuLoad = -1;
+        }
+
+        private boolean readProcessCpuLoad() {
+            try {
+                int pid = sTargetPid > 0 ? sTargetPid : android.os.Process.myPid();
+                String line = readFirstLine("/proc/" + pid + "/stat");
+                if (line == null) return false;
+                int rp = line.lastIndexOf(')');
+                if (rp < 0) return false;
+                String[] f = line.substring(rp + 2).trim().split("\\s+");
+                if (f.length < 13) return false;
+                long ticks = Long.parseLong(f[11]) + Long.parseLong(f[12]); // utime+stime（USER_HZ=100）
+                long nowMs = System.currentTimeMillis();
+                if (prevProcCpuTicks >= 0 && ticks >= prevProcCpuTicks && nowMs > prevProcWallMs) {
+                    // 1 tick = 10ms：占比% = dTicks*10 / dMs * 100 = dTicks*1000 / dMs
+                    double pct = (ticks - prevProcCpuTicks) * 1000.0 / (nowMs - prevProcWallMs);
+                    cpuLoad = (int) Math.max(0, Math.min(100, Math.round(pct)));
+                    prevProcCpuTicks = ticks;
+                    prevProcWallMs = nowMs;
+                    return true;
+                }
+                prevProcCpuTicks = ticks;
+                prevProcWallMs = nowMs;
+            } catch (Exception e) { /* fall through */ }
+            return false;
         }
 
         private void readCpuClocks() {
@@ -1950,10 +1971,19 @@ public final class WinlatorHUD {
             } catch (Exception e) { thermalStatus = 0; }
         }
 
-        // v3.6: 磁盘 I/O（/proc/self/io，尽力而为）
+        // v4.0: 磁盘 I/O 改按目标进程读取（/proc/<pid>/io，setTargetPid 指定游戏进程）。
+        // 未指定 pid 时显示 N/A，不再读宿主进程 /proc/self/io 冒充游戏数据。
         private void readDiskIO() {
+            if (sTargetPid <= 0) {
+                diskReadKBs = -1;
+                diskWriteKBs = -1;
+                lastDiskRead = -1;
+                lastDiskWrite = -1;
+                lastDiskTime = 0;
+                return;
+            }
             try {
-                BufferedReader br = new BufferedReader(new FileReader("/proc/self/io"));
+                BufferedReader br = new BufferedReader(new FileReader("/proc/" + sTargetPid + "/io"));
                 long readBytes = -1, writeBytes = -1;
                 String line;
                 while ((line = br.readLine()) != null) {
@@ -2110,9 +2140,10 @@ public final class WinlatorHUD {
             r.append(nl);
 
             r.append("--- CPU 探测 ---").append(nl);
-            File procStat = new File("/proc/stat");
-            r.append("/proc/stat: ").append(procStat.exists() ? (procStat.canRead() ? "存在且可读" : "存在但不可读(Android 7.0+限制)") : "不存在").append(nl);
-            r.append("CPU使用率方式: ").append(cpuWarmed ? "/proc/stat差分" : (maxClockReady ? "频率归一化回退" : "未就绪")).append(nl);
+            String statPath = sTargetPid > 0 ? "/proc/" + sTargetPid + "/stat" : "/proc/self/stat";
+            File procStat = new File(statPath);
+            r.append(statPath).append(": ").append(procStat.exists() ? (procStat.canRead() ? "存在且可读" : "存在但不可读") : "不存在").append(nl);
+            r.append("CPU使用率方式: ").append(prevProcCpuTicks >= 0 ? "进程口径(/proc/pid/stat utime+stime差分)" : (maxClockReady ? "频率归一化回退" : "未就绪")).append(nl);
             r.append("当前CPU使用率: ").append(cpuLoad >= 0 ? cpuLoad + "%" : "读取失败(-1)").append(nl);
             r.append("当前CPU温度: ").append(cpuTemp >= 0 ? cpuTemp + "°C" : "读取失败(-1)").append(nl);
             r.append("各核心频率:").append(nl);
