@@ -56,7 +56,8 @@ WinlatorHUD.init(this);   // v4.0 起返回 boolean，false 表示已在运行
 // 渲染循环中（vkQueuePresentKHR / eglSwapBuffers 之后）
 WinlatorHUD.recordFrame();
 
-// 可选：设置容器信息
+// 可选：设置容器信息。Wine/引擎/容器分辨率是容器内部信息，库层面没有
+// 稳定接口可读，需宿主传；机型/SoC/Android 版本/分辨率刷新率/温控自动识别，不用传
 WinlatorHUD.setGameInfo("DXVK", "1920x1080", "Wine 9.0");
 
 // 可选：指定游戏进程 pid（CPU 口径、磁盘 I/O 口径）
