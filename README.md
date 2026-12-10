@@ -23,9 +23,9 @@ WinlatorHUD 采用 Android UI 层叠加方案，在 SurfaceFlinger 合成阶段�
 
 ### 数据采集能力
 
-- GPU 子系统：多厂商 sysfs 节点自动发现（Adreno / Mali / PowerVR / MediaTek / Exynos），支持使用率、频率、温度、显存三模式探测（kgsl own-pid / sysfs / ActivityManager）
-- CPU 子系统：进程口径使用率（/proc/pid/stat 的 utime+stime 对墙钟差分，默认自身进程，可指定游戏子进程）+ 每核心频率 + thermal zone 优先级排序
-- 磁盘 I/O：按目标进程读 /proc/pid/io 读写速率；未显式指定时自动发现游戏 .exe 进程兜底，都找不到才显示 N/A，不拿宿主进程数据充数
+- GPU 子系统：多厂商 sysfs 节点自动发现（Adreno / Mali / PowerVR / Xclipse / MediaTek GED），温区按 type 排优先级，支持使用率、频率、温度、显存三模式探测（kgsl own-pid / sysfs / ActivityManager）
+- CPU 子系统：进程口径使用率（/proc/pid/stat 的 utime+stime 对墙钟差分，默认自身进程，可指定游戏子进程）+ 每核心频率 + 两个 thermal 根的温区枚举（电池/充电/皮肤等非结温区排除，按 cpu-silicon / cpu-0 / cpuss / s5p-tmu / tsens 排序）
+- 磁盘 I/O：按目标进程读 /proc/pid/io 读写速率；未显式指定时自动发现游戏 .exe 进程兜底，进程拿不到时显示 -，不拿宿主进程数据充数
 - 内存子系统：/proc/meminfo 实时解析 + Swap 统计
 - 电源管理：BatteryManager 状态监听 + 剩余时间指数平滑预测（alpha=0.65）
 - 显示子系统：DisplayManager 刷新率实时同步（@120Hz 等）
@@ -99,8 +99,8 @@ WinlatorHUD.setSkin(WinlatorHUD.SKIN_NEON);
 
 ## 已知限制
 
-- GPU 负载在无 sysfs 权限的设备上显示 -；未引入 native 层（kgsl）兜底，保持单文件纯 Java
-- 磁盘 I/O 依赖目标进程：默认自动发现游戏 .exe 进程，自动发现不到且未调用 setTargetPid() 时才显示 N/A
+- GPU 负载在无 sysfs 权限的设备上显示 -；未引入 native 层（Mali 计数器、kgsl）兜底，保持单文件纯 Java
+- 磁盘 I/O 依赖目标进程：默认自动发现游戏 .exe 进程；SELinux 挡住 /proc 读时显示 -
 - CPU 使用率为进程口径、按 0-100 显示，多线程打满多核时会被截到 100
 - v4.0 的 init() 返回值由 void 改为 boolean，源码集成方需重新编译
 
