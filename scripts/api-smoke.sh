@@ -36,6 +36,7 @@ need "public static void setGameInfo(java.lang.String, java.lang.String, java.la
 need "public static void setMetricVisible(int, boolean)"
 need "public static void setFormPreset(int)"
 need "public static void setRibbonExpanded(boolean)"
+need "public static java.lang.String getGpuModel()"
 need "public static void setGlowEnabled(boolean)"
 need "public static void setHudMovable(boolean)"
 need "public static void setHudScale(float)"

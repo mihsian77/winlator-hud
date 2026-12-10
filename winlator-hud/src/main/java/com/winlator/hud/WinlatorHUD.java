@@ -7,7 +7,7 @@
  * v4.0 变更:
  *   - 帧率单源：显示值统一取 FrameTracker.displayFps()，setPresentedFps() 降为兼容转发
  *   - CPU 负载进程口径：/proc/<pid>/stat utime+stime 对墙钟差值，setTargetPid() 指定目标
- *   - 磁盘 I/O 按目标进程读取，未指定 pid 显示 N/A
+ *   - 磁盘 I/O 按目标进程读取，进程拿不到时显示 -（不再直接摆 N/A）
  *   - 生命周期幂等：init() 重复调用显式返回状态，release() 幂等且释放后可重新初始化
  *   - 四形态专属渲染器：掌机仪表 / 侧栏抽屉 / 模块画布（逐卡拖动）/ 边缘遥测带（点按展开）
  *
@@ -363,7 +363,7 @@ public final class WinlatorHUD {
 
     /**
      * v4.0: 指定监控目标进程 pid（游戏子进程）。
-     * 影响 CPU 负载与磁盘 IO 的采样口径：CPU 未指定时用自身进程；磁盘 IO 未指定时显示 N/A，
+     * 影响 CPU 负载与磁盘 IO 的采样口径：CPU 未指定时用自身进程；磁盘 IO 未指定时自动找游戏进程，
      * 不再读宿主进程数据冒充游戏数据。
      */
     /** v4.0 F0: 形态预设 */
@@ -441,6 +441,11 @@ public final class WinlatorHUD {
         if (Build.VERSION.SDK_INT >= 31) soc = Build.SOC_MODEL;
         if (soc == null || soc.isEmpty()) soc = Build.HARDWARE;
         return Build.MODEL + (soc == null || soc.isEmpty() ? "" : " · " + soc);
+    }
+
+    /** v4.0: GPU 型号自动识别（离屏 GL_RENDERER 一次，失败退回 SoC/硬件标识） */
+    public static String getGpuModel() {
+        return SystemMetrics.MetricSources.gpuModel();
     }
 
     /** v4.0: 机型短标识（窄块/卡片用，只给机型名防溢出） */
@@ -1424,8 +1429,8 @@ public final class WinlatorHUD {
             drawParamBlock(canvas, bx, 6 * dp + bh * 2, bw, "\u7f51\u7edc\u00b7\u78c1\u76d8",
                 new String[] { "\u4e0b\u884c", "\u4e0a\u884c", "\u78c1\u76d8\u8bfb", "\u78c1\u76d8\u5199" },
                 new String[] { m.netValid ? fmt1(m.netDownKB) + "K/s" : "-", m.netValid ? fmt1(m.netUpKB) + "K/s" : "-",
-                               m.diskReadKBs >= 0 ? fmt1(m.diskReadKBs / 1024f) + "M/s" : "N/A",
-                               m.diskWriteKBs >= 0 ? fmt1(m.diskWriteKBs / 1024f) + "M/s" : "N/A" },
+                               m.diskReadKBs >= 0 ? fmt1(m.diskReadKBs / 1024f) + "M/s" : "-",
+                               m.diskWriteKBs >= 0 ? fmt1(m.diskWriteKBs / 1024f) + "M/s" : "-" },
                 new int[] { SHOW_NETWORK, SHOW_NETWORK, 0, 0 }, C_DIM);
             drawParamBlock(canvas, bx + bw + gap, 6 * dp + bh * 2, bw, "\u5bb9\u5668\u73af\u5883",
                 new String[] { "\u673a\u578b", "\u6e32\u67d3", "Wine", "\u5206\u8fa8\u7387" },
@@ -1512,15 +1517,15 @@ public final class WinlatorHUD {
                 if (has(SHOW_BAT_TIME) && m.batTimeMin >= 0) { if (v.length() > 0) v.append(" · "); v.append(fmtTime((int) m.batTimeMin)); }
                 if (v.length() > 0) y = drawerRow(canvas, x, y, w, "\u529f\u8017 / \u5269\u4f59\u65f6\u95f4", v.toString(), C_BAT, rowH);
             }
-            // 磁盘 I/O 无独立开关（无 setTargetPid 时显示 N/A），标题组常显
+            // 磁盘 I/O 无独立开关（进程拿不到时显示 -），标题组常显
             y = drawerTitle(canvas, x, y, w, "\u7f51\u7edc \u00b7 \u78c1\u76d8 I/O", titleH);
             if (has(SHOW_NETWORK)) {
                 y = drawerRow(canvas, x, y, w, "\u4e0b\u884c / \u4e0a\u884c",
                     m.netValid ? fmt1(m.netDownKB) + " · " + fmt1(m.netUpKB) + "KB/s" : "-", C_DIM, rowH);
             }
             y = drawerRow(canvas, x, y, w, "\u78c1\u76d8\u8bfb / \u5199",
-                (m.diskReadKBs >= 0 ? fmt1(m.diskReadKBs / 1024f) + "MB/s" : "N/A") + " · "
-                + (m.diskWriteKBs >= 0 ? fmt1(m.diskWriteKBs / 1024f) + "MB/s" : "N/A"), C_DIM, rowH);
+                (m.diskReadKBs >= 0 ? fmt1(m.diskReadKBs / 1024f) + "MB/s" : "-") + " · "
+                + (m.diskWriteKBs >= 0 ? fmt1(m.diskWriteKBs / 1024f) + "MB/s" : "-"), C_DIM, rowH);
             // 温控无独立开关常显；会话时长跟 SHOW_DURATION
             y = drawerTitle(canvas, x, y, w, "\u7cfb\u7edf\u72b6\u6001", titleH);
             v = new StringBuilder(16);
@@ -1729,10 +1734,10 @@ public final class WinlatorHUD {
                         }
                         ry += 15 * dp;
                         formLabel(canvas, "\u78c1\u76d8\u8bfb", tx, ry, smallTextSize);
-                        formText(canvas, m.diskReadKBs >= 0 ? fmt1(m.diskReadKBs / 1024f) + "M/s" : "N/A", tx + cw - 16 * dp - textW("00.0M/s", smallTextSize), ry, smallTextSize, C_DIM);
+                        formText(canvas, m.diskReadKBs >= 0 ? fmt1(m.diskReadKBs / 1024f) + "M/s" : "-", tx + cw - 16 * dp - textW("00.0M/s", smallTextSize), ry, smallTextSize, C_DIM);
                         ry += 15 * dp;
                         formLabel(canvas, "\u78c1\u76d8\u5199", tx, ry, smallTextSize);
-                        formText(canvas, m.diskWriteKBs >= 0 ? fmt1(m.diskWriteKBs / 1024f) + "M/s" : "N/A", tx + cw - 16 * dp - textW("00.0M/s", smallTextSize), ry, smallTextSize, C_DIM);
+                        formText(canvas, m.diskWriteKBs >= 0 ? fmt1(m.diskWriteKBs / 1024f) + "M/s" : "-", tx + cw - 16 * dp - textW("00.0M/s", smallTextSize), ry, smallTextSize, C_DIM);
                         break;
                     }
                     case 7: { // 环境·会话
@@ -1823,7 +1828,7 @@ public final class WinlatorHUD {
                 if (has(SHOW_BATTERY)) x2 = ribbonItem(canvas, x2, base2, "\u7535\u91cf", m.batPercent + "%" + (m.batTemp >= 0 ? " " + fmt1(m.batTemp) + "\u00b0C" : ""), C_BAT, smallTextSize);
                 if (has(SHOW_NETWORK)) x2 = ribbonItem(canvas, x2, base2, "\u7f51\u7edc", m.netValid ? fmt1(m.netDownKB) + "\u2193 " + fmt1(m.netUpKB) + "\u2191K/s" : "-", C_DIM, smallTextSize);
                 // 磁盘/温控无独立开关常显
-                x2 = ribbonItem(canvas, x2, base2, "\u78c1\u76d8", (m.diskReadKBs >= 0 ? fmt1(m.diskReadKBs / 1024f) + "\u2193M/s" : "N/A"), C_DIM, smallTextSize);
+                x2 = ribbonItem(canvas, x2, base2, "\u78c1\u76d8", (m.diskReadKBs >= 0 ? fmt1(m.diskReadKBs / 1024f) + "\u2193M/s" : "-"), C_DIM, smallTextSize);
                 x2 = ribbonItem(canvas, x2, base2, "\u6e29\u63a7", m.thermalStatus == 0 ? "\u6b63\u5e38" : "\u8282\u6d41" + m.thermalStatus, C_DIM, smallTextSize);
                 if (has(SHOW_WINE_VERSION)) ribbonItem(canvas, x2, base2, "Wine", sWineVersion.isEmpty() ? "-" : sWineVersion, C_DIM, smallTextSize);
             }
@@ -2536,7 +2541,7 @@ public final class WinlatorHUD {
         int thermalStatus = 0;
         private static final String[] THERMAL_LABELS = {"", "LIGHT", "MOD", "SEVERE", "CRIT", "EMERG", "SHUT"};
 
-        // v3.6: 磁盘 I/O（v4.0 起按目标进程 /proc/<pid>/io 读取，未指定 pid 显示 N/A）
+        // v3.6: 磁盘 I/O（v4.0 起按目标进程 /proc/<pid>/io 读取；未指定时自动发现游戏进程，拿不到显示 -）
         float diskReadKBs = -1, diskWriteKBs = -1;
         private long lastDiskRead = -1, lastDiskWrite = -1, lastDiskTime = 0;
 
@@ -2603,11 +2608,6 @@ public final class WinlatorHUD {
             return 0;
         }
 
-        // v3.2: Mali gpuinfo 状态（delta-ms/wall-ms 需要两次调用间状态）
-        private long maliGpuBusyMs = 0;
-        private long maliGpuTotalMs = 0;
-        private boolean maliReady = false;
-
         SystemMetrics(Context ctx) {
             this.context = ctx;
             new Thread(() -> {
@@ -2635,96 +2635,390 @@ public final class WinlatorHUD {
             updateSelfCheck(); // v3.8
         }
 
+        // ==================== v4.0 多厂商指标源 ====================
+        // 节点清单与温区排名取自生态里覆盖最广的几份实现（GameNative SystemMetricsReader、
+        // CronyX SystemSensorPaths、Bannerlator HudMetrics、Ludashi WinlatorHUD），并集后
+        // 再按"只认能读到的事实"裁剪：非结温区（电池/充电/皮肤/显示/PMIC）不参与 CPU/GPU 温度，
+        // devfreq 里的总线节点（gpubw/busmon/llc）不当 GPU 负载。
+
+        private static final class MetricSources {
+            private static List<String[]> zones;      // {type, tempPath}
+            private static List<String> gpuLoadPaths;
+            private static String gpuModel;
+            private static boolean gpuModelTried;
+            private static long infoBusyMs, infoTotalMs, infoWallMs;
+            private static boolean infoReady;
+
+            private static final String[] NON_DIE = {
+                "ocp", "vdroop", "soft_", "bcl", "socd", "batt", "battery", "usb", "skin", "quiet",
+                "neutral", "disp", "modem", "charger", "pa-", "ntc", "pm8", "pmic"
+            };
+
+            /** 两个 thermal 根都扫（部分厂商只在一处暴露），按 type 缓存 */
+            private static synchronized List<String[]> zones() {
+                if (zones != null) return zones;
+                java.util.ArrayList<String[]> out = new java.util.ArrayList<String[]>();
+                java.util.HashSet<String> seen = new java.util.HashSet<String>();
+                String[] roots = { "/sys/class/thermal", "/sys/devices/virtual/thermal" };
+                for (String root : roots) {
+                    File dir = new File(root);
+                    File[] zs = dir.listFiles(new FileFilter() {
+                        @Override public boolean accept(File f) { return f.getName().startsWith("thermal_zone"); }
+                    });
+                    if (zs == null) continue;
+                    for (File z : zs) {
+                        String type = readFirstLine(z.getAbsolutePath() + "/type");
+                        if (type == null) continue;
+                        String path = z.getAbsolutePath() + "/temp";
+                        if (!seen.add(path)) continue;
+                        out.add(new String[] { type.trim().toLowerCase(Locale.US), path });
+                    }
+                }
+                zones = out;
+                return zones;
+            }
+
+            private static boolean nonDie(String type) {
+                for (String t : NON_DIE) if (type.contains(t)) return true;
+                return false;
+            }
+
+            /** CPU 温区优先级；null = 不是 CPU 候选 */
+            private static Integer cpuRank(String type) {
+                if (nonDie(type)) return null;
+                if (type.contains("cpu-silicon")) return 0;
+                if (type.contains("cpu-0")) return 1;
+                if (type.contains("cputop")) return 4;   // 要先于通用 "cpu"，否则被 2 档截走
+                if (type.contains("s5p-tmu")) return 3;
+                // cpuss / mtktscpu 都含 "cpu"，一并走这一档
+                if (type.contains("cpu") && !type.contains("gpu")) return 2;
+                if (type.contains("tsens")) return 5;
+                if (type.contains("cluster")) return 6;
+                if (type.contains("big") || type.contains("mid") || type.contains("little")) return 7;
+                if (type.equals("soc") || type.startsWith("soc_") || type.startsWith("soc-")) return 8;
+                return null;
+            }
+
+            /** GPU 温区优先级；null = 不是 GPU 候选 */
+            private static Integer gpuRank(String type) {
+                if (nonDie(type)) return null;
+                if (type.contains("gpu-silicon")) return 0;
+                if (type.contains("gpuss")) return 1;
+                if (type.contains("mtktsgpu")) return 1;
+                if (type.contains("gpu")) return 2;
+                if (type.contains("g3d")) return 3;
+                if (type.contains("kgsl")) return 4;
+                if (type.contains("mali")) return 5;
+                if (type.contains("xclipse") || type.contains("sgpu")) return 6;
+                return null;
+            }
+
+            private static java.util.ArrayList<String> ranked(Integer kind) {
+                java.util.ArrayList<String[]> hits = new java.util.ArrayList<String[]>();
+                for (String[] z : zones()) {
+                    Integer r = kind == 0 ? cpuRank(z[0]) : gpuRank(z[0]);
+                    if (r != null) hits.add(new String[] { String.valueOf(r), z[1] });
+                }
+                java.util.Collections.sort(hits, new java.util.Comparator<String[]>() {
+                    @Override public int compare(String[] a, String[] b) {
+                        int c = Integer.parseInt(a[0]) - Integer.parseInt(b[0]);
+                        return c != 0 ? c : a[1].compareTo(b[1]);
+                    }
+                });
+                java.util.ArrayList<String> paths = new java.util.ArrayList<String>(hits.size());
+                for (String[] h : hits) paths.add(h[1]);
+                return paths;
+            }
+
+            static List<String> cpuTempPaths() { return ranked(0); }
+
+            static List<String[]> zonesView() { return zones(); }
+
+            static String scaleTempDesc(int raw) {
+                int c = scaleTempC(raw);
+                return c > 0 ? c + "°C" : "超范围";
+            }
+
+            static boolean maliInfoReady() { return infoReady; }
+
+            static String maliInfoFile() {
+                File f = new File("/sys/class/misc/mali0/device/gpuinfo");
+                return f.canRead() ? "gpuinfo 可读" : "gpuinfo 不可读或不存在";
+            }
+
+            static List<String> gpuTempPaths() {
+                java.util.ArrayList<String> paths = new java.util.ArrayList<String>();
+                // 驱动直读节点优先，读不到再走温区
+                String[] fixed = {
+                    "/sys/class/kgsl/kgsl-3d0/temp",
+                    "/sys/class/kgsl/kgsl-3d0/devfreq/temp",
+                    "/sys/class/misc/mali0/device/temp"
+                };
+                for (String p : fixed) if (new File(p).canRead()) paths.add(p);
+                paths.addAll(ranked(1));
+                return paths;
+            }
+
+            /** 温度单位自适应：整数度(<=150)、十分度(<=1500)、毫度，超范围丢弃 */
+            private static int scaleTempC(int raw) {
+                if (raw <= 0) return -1;
+                int c;
+                if (raw <= 150) c = raw;
+                else if (raw <= 1500) c = (raw + 5) / 10;
+                else c = (raw + 500) / 1000;
+                return (c >= 1 && c <= 150) ? c : -1;
+            }
+
+            static int readTempC(List<String> paths) {
+                for (String p : paths) {
+                    int raw = (int) readLong(p);
+                    int c = scaleTempC(raw);
+                    if (c > 0) return c;
+                }
+                return -1;
+            }
+
+            /** GPU 负载节点：静态并集 + devfreq 遍历（排除总线节点），只收可读的 */
+            private static synchronized List<String> gpuLoadPaths() {
+                if (gpuLoadPaths != null) return gpuLoadPaths;
+                java.util.LinkedHashSet<String> set = new java.util.LinkedHashSet<String>();
+                String[] candidates = {
+                    "/sys/class/kgsl/kgsl-3d0/gpubusy",
+                    "/sys/class/kgsl/kgsl-3d0/gpu_busy_percentage",
+                    "/sys/class/kgsl/kgsl-3d0/busy_percentage",
+                    "/sys/class/kgsl/kgsl-3d0/devfreq/gpu_load",
+                    "/sys/class/kgsl/kgsl-3d0/load",
+                    "/sys/class/kgsl/kgsl-3d0/gpu_busy",
+                    "/sys/class/misc/mali0/device/gpu_busy",
+                    "/sys/module/mali_kbase/parameters/mali_gpu_utilization",
+                    "/sys/module/mali/parameters/mali_gpu_utilization",
+                    "/sys/class/devfreq/mtk-dvfs-gpu/gpu_loading",
+                    "/sys/class/misc/mali0/device/utilisation",
+                    "/sys/class/misc/mali0/device/utilization",
+                    "/sys/class/misc/mali0/device/gpu_utilization",
+                    "/sys/devices/platform/mali/utilization",
+                    "/sys/kernel/gpu/gpu_busy",
+                    "/sys/kernel/gpu/gpu_busy_percent",
+                    "/sys/kernel/gpu/gpu_busy_percentage",
+                    "/sys/devices/platform/gpusysfs/gpu_busy",
+                    "/sys/class/misc/pvrsrvkm/device/utilisation",
+                    "/sys/class/pvr/utilisation",
+                    "/sys/class/pvr/gpu_utilisation",
+                    "/sys/class/drm/card0/device/gpu_busy_percent",
+                    "/sys/class/devfreq/gpu/load",
+                    "/sys/class/devfreq/gpu/gpu_load",
+                    "/sys/class/devfreq/gpufreq/load",
+                    "/sys/class/devfreq/mali/load",
+                    // MediaTek GED
+                    "/sys/kernel/ged/hal/gpu_utilization",
+                    "/sys/module/ged/parameters/gpu_loading",
+                    "/proc/mtk_mali/utilization",
+                };
+                for (String p : candidates) if (new File(p).canRead()) set.add(p);
+                String[] busTokens = { "gpubw", "busmon", "bwmon", "llcc", "ddr", "bus" };
+                File dir = new File("/sys/class/devfreq");
+                File[] devs = dir.listFiles();
+                if (devs != null) {
+                    for (File d : devs) {
+                        String name = d.getName().toLowerCase(Locale.US);
+                        boolean bus = false;
+                        for (String t : busTokens) if (name.contains(t)) bus = true;
+                        if (bus) continue; // 总线带宽节点不是 GPU 占用
+                        boolean gpuNode = name.contains("gpu") || name.contains("kgsl")
+                                || name.contains("3d") || name.contains("mali") || name.contains("g3d");
+                        String[] files = { "load", "gpu_busy", "utilisation", "utilization", "gpu_busy_percentage" };
+                        for (String f : files) {
+                            String p = d.getAbsolutePath() + "/" + f;
+                            if (!new File(p).canRead()) continue;
+                            if (gpuNode || f.equals("gpu_busy_percentage")) set.add(p);
+                        }
+                    }
+                }
+                gpuLoadPaths = new java.util.ArrayList<String>(set);
+                return gpuLoadPaths;
+            }
+
+            /** 单值百分比：行内第一个独立整数，0-100 之外不算百分比 */
+            private static int percentOf(String line) {
+                String s = line.trim();
+                if (s.isEmpty()) return -1;
+                java.util.regex.Matcher m = java.util.regex.Pattern.compile("(?<![0-9.])(\\d{1,3})(?![0-9.])").matcher(s);
+                if (!m.find()) return -1;
+                int v = Integer.parseInt(m.group(1));
+                return (v >= 0 && v <= 100) ? v : -1;
+            }
+
+            static int readGpuLoad() {
+                for (String p : gpuLoadPaths()) {
+                    try {
+                        String line = readFirstLine(p);
+                        if (line == null) continue;
+                        line = line.trim();
+                        // gpubusy: "busy total" 两列
+                        if (line.contains(" ") || line.contains("\t")) {
+                            String[] parts = line.split("\\s+");
+                            if (parts.length >= 2) {
+                                long busy = Long.parseLong(parts[0]);
+                                long total = Long.parseLong(parts[1]);
+                                if (total > 0 && busy <= total) return (int)(100 * busy / total);
+                            }
+                            // GED loading/block/idle 这类多列：第一列就是占用百分比
+                            int v = percentOf(parts[0]);
+                            if (v >= 0) return v;
+                            continue;
+                        }
+                        int v = percentOf(line);
+                        if (v >= 0) return v;
+                    } catch (Exception ignored) { /* 下一个节点 */ }
+                }
+                return -1;
+            }
+
+            /** Mali gpuinfo 有两种格式，都要两次采样差分 */
+            static int readMaliInfoDelta() {
+                try {
+                    String first = readFirstLine("/sys/class/misc/mali0/device/gpuinfo");
+                    if (first == null) return -1;
+                    long busy = 0, total = 0;
+                    String[] parts = first.split("[,\\s]+");
+                    for (int i = 0; i < parts.length - 1; i++) {
+                        if (parts[i].equalsIgnoreCase("busy") || parts[i].equalsIgnoreCase("gpu_busy")) {
+                            busy = Long.parseLong(parts[i + 1].replaceAll("[^0-9]", ""));
+                        }
+                        if (parts[i].equalsIgnoreCase("total") || parts[i].equalsIgnoreCase("gpu_total")) {
+                            total = Long.parseLong(parts[i + 1].replaceAll("[^0-9]", ""));
+                        }
+                    }
+                    if (total > 0) {
+                        if (infoReady && total > infoTotalMs && busy >= infoBusyMs) {
+                            int load = (int)(100 * (busy - infoBusyMs) / (total - infoTotalMs));
+                            infoBusyMs = busy; infoTotalMs = total;
+                            return Math.max(0, Math.min(100, load));
+                        }
+                        infoBusyMs = busy; infoTotalMs = total; infoReady = true;
+                        return -1;
+                    }
+                    // 格式二：第二行末位是累计 GPU 毫秒，对墙钟差分
+                    String second = readNthLine("/sys/class/misc/mali0/device/gpuinfo", 1);
+                    if (second == null) return -1;
+                    String[] p2 = second.trim().split("\\s+");
+                    if (p2.length == 0) return -1;
+                    long cumMs = Long.parseLong(p2[p2.length - 1].replaceAll("[^0-9]", ""));
+                    long now = SystemClock.elapsedRealtime();
+                    long dMs = cumMs - infoBusyMs;
+                    long dWall = now - infoWallMs;
+                    infoBusyMs = cumMs;
+                    infoWallMs = now;
+                    if (!infoReady || dWall <= 0 || dMs < 0) { infoReady = true; return -1; }
+                    return (int) Math.min(100, (dMs * 100L) / dWall);
+                } catch (Exception ignored) { }
+                return -1;
+            }
+
+            /** 读第 index 行（从 0 起） */
+            private static String readNthLine(String path, int index) {
+                java.io.BufferedReader br = null;
+                try {
+                    br = new java.io.BufferedReader(new java.io.FileReader(path));
+                    String line = null;
+                    for (int i = 0; i <= index; i++) {
+                        line = br.readLine();
+                        if (line == null) return null;
+                    }
+                    return line;
+                } catch (Exception e) {
+                    return null;
+                } finally {
+                    if (br != null) try { br.close(); } catch (Exception ignored) { }
+                }
+            }
+
+            /** GPU 型号：优先 GL_RENDERER（一次离屏 EGL），取不到退回 SoC/硬件标识 */
+            static synchronized String gpuModel() {
+                if (gpuModelTried) return gpuModel;
+                gpuModelTried = true;
+                String raw = null;
+                android.opengl.EGLDisplay dpy = android.opengl.EGL14.eglGetDisplay(android.opengl.EGL14.EGL_DEFAULT_DISPLAY);
+                android.opengl.EGLConfig[] cfg = new android.opengl.EGLConfig[1];
+                android.opengl.EGLContext ctx = android.opengl.EGL14.EGL_NO_CONTEXT;
+                android.opengl.EGLSurface surf = android.opengl.EGL14.EGL_NO_SURFACE;
+                try {
+                    int[] ver = new int[2];
+                    if (dpy != null && android.opengl.EGL14.eglInitialize(dpy, ver, 0, ver, 1)) {
+                        int[] cfgAttr = {
+                            android.opengl.EGL14.EGL_RENDERABLE_TYPE, android.opengl.EGL14.EGL_OPENGL_ES2_BIT,
+                            android.opengl.EGL14.EGL_SURFACE_TYPE, android.opengl.EGL14.EGL_PBUFFER_BIT,
+                            android.opengl.EGL14.EGL_RED_SIZE, 8,
+                            android.opengl.EGL14.EGL_GREEN_SIZE, 8,
+                            android.opengl.EGL14.EGL_BLUE_SIZE, 8,
+                            android.opengl.EGL14.EGL_NONE
+                        };
+                        int[] num = new int[1];
+                        if (android.opengl.EGL14.eglChooseConfig(dpy, cfgAttr, 0, cfg, 0, 1, num, 0) && num[0] > 0) {
+                            int[] ctxAttr = { android.opengl.EGL14.EGL_CONTEXT_CLIENT_VERSION, 2, android.opengl.EGL14.EGL_NONE };
+                            ctx = android.opengl.EGL14.eglCreateContext(dpy, cfg[0], android.opengl.EGL14.EGL_NO_CONTEXT, ctxAttr, 0);
+                            int[] pbAttr = { android.opengl.EGL14.EGL_WIDTH, 1, android.opengl.EGL14.EGL_HEIGHT, 1, android.opengl.EGL14.EGL_NONE };
+                            surf = android.opengl.EGL14.eglCreatePbufferSurface(dpy, cfg[0], pbAttr, 0);
+                            if (ctx != android.opengl.EGL14.EGL_NO_CONTEXT && surf != android.opengl.EGL14.EGL_NO_SURFACE
+                                    && android.opengl.EGL14.eglMakeCurrent(dpy, surf, surf, ctx)) {
+                                raw = android.opengl.GLES20.glGetString(android.opengl.GLES20.GL_RENDERER);
+                            }
+                        }
+                    }
+                } catch (Throwable ignored) { }
+                try {
+                    if (dpy != null && dpy != android.opengl.EGL14.EGL_NO_DISPLAY) {
+                        android.opengl.EGL14.eglMakeCurrent(dpy, android.opengl.EGL14.EGL_NO_SURFACE,
+                            android.opengl.EGL14.EGL_NO_SURFACE, android.opengl.EGL14.EGL_NO_CONTEXT);
+                        if (surf != android.opengl.EGL14.EGL_NO_SURFACE) android.opengl.EGL14.eglDestroySurface(dpy, surf);
+                        if (ctx != android.opengl.EGL14.EGL_NO_CONTEXT) android.opengl.EGL14.eglDestroyContext(dpy, ctx);
+                        android.opengl.EGL14.eglTerminate(dpy);
+                    }
+                } catch (Throwable ignored) { }
+                String clean = sanitizeGpu(raw);
+                if (clean.isEmpty()) clean = sanitizeGpu(readFirstLine("/sys/class/kgsl/kgsl-3d0/gpu_model"));
+                if (clean.isEmpty()) {
+                    String soc = Build.VERSION.SDK_INT >= 31 ? Build.SOC_MODEL : "";
+                    clean = soc != null && !soc.isEmpty() ? soc : Build.HARDWARE;
+                }
+                gpuModel = clean == null ? "" : clean;
+                return gpuModel;
+            }
+
+            /** "Adreno (TM) 750" → "Adreno 750"；"Mali-G715-Immortalis MC11" → "Mali-G715" */
+            private static String sanitizeGpu(String raw) {
+                if (raw == null) return "";
+                String s = raw.replace("(TM)", "").replace("(R)", "").replaceAll("\\s+", " ").trim();
+                if (s.isEmpty()) return "";
+                String low = s.toLowerCase(Locale.US);
+                if (low.equals("unknown") || low.equals("device") || low.equals("n/a")) return "";
+                java.util.regex.Matcher m = java.util.regex.Pattern
+                    .compile("(?i)(adreno)\\s*(\\d{3,4})").matcher(s);
+                if (m.find()) return "Adreno " + m.group(2);
+                m = java.util.regex.Pattern.compile("(?i)(immortalis|mali)[-\\s]*(g\\d+)").matcher(s);
+                if (m.find()) {
+                    String v = m.group(1).toLowerCase(Locale.US);
+                    return (v.startsWith("immortalis") ? "Immortalis-" : "Mali-") + m.group(2).toUpperCase(Locale.US);
+                }
+                m = java.util.regex.Pattern.compile("(?i)(xclipse)\\s*(\\d{3,4})").matcher(s);
+                if (m.find()) return "Xclipse " + m.group(2);
+                m = java.util.regex.Pattern.compile("(?i)(powervr|rogue|sgx)\\s*([a-z0-9]+)?").matcher(s);
+                if (m.find()) return "PowerVR";
+                return s.length() > 24 ? s.substring(0, 24) : s;
+            }
+        }
+
         private void readGpu() {
             gpuLoad = readGpuLoad();
             gpuClock = readGpuClock();
-            gpuTemp = readThermal("gpu", "kgsl", "adreno", "mali", "gp10b", "gm20b");
+            gpuTemp = MetricSources.readTempC(MetricSources.gpuTempPaths());
             vramGib = readVram();
         }
 
         private int readGpuLoad() {
-            if (gpuLoadPaths == null) {
-                gpuLoadPaths = new ArrayList<>();
-                String[] candidates = {
-                    "/sys/class/kgsl/kgsl-3d0/gpubusy",
-                    "/sys/class/kgsl/kgsl-3d0/gpu_busy_percentage",
-                    "/sys/class/kgsl/kgsl-3d0/devfreq/gpu_load",
-                    "/sys/class/kgsl/kgsl-3d0/load",
-                    "/sys/kernel/gpu/gpu_busy",
-                    "/sys/kernel/gpu/gpu_busy_percent",
-                    "/sys/devices/platform/gpusysfs/gpu_busy",
-                    "/sys/class/devfreq/gpufreq/load",
-                    // v3.2: Mali 路径
-                    "/sys/class/misc/mali0/device/gpu_utilization",
-                    "/sys/kernel/gpu/gpu_busy_percentage",
-                };
-                for (String p : candidates) if (new File(p).canRead()) gpuLoadPaths.add(p);
-                try {
-                    File dir = new File("/sys/class/devfreq");
-                    if (dir.isDirectory()) {
-                        File[] devs = dir.listFiles();
-                        if (devs != null) for (File d : devs) {
-                            String name = d.getName().toLowerCase();
-                            if (name.contains("gpu") || name.contains("kgsl") || name.contains("3d") || name.contains("mali")) {
-                                String p = d.getAbsolutePath() + "/load";
-                                if (new File(p).canRead()) gpuLoadPaths.add(p);
-                                p = d.getAbsolutePath() + "/gpu_busy";
-                                if (new File(p).canRead()) gpuLoadPaths.add(p);
-                            }
-                        }
-                    }
-                } catch (Exception e) { /* ignore */ }
-            }
-            for (String p : gpuLoadPaths) {
-                try {
-                    String line = readFirstLine(p);
-                    if (line == null) continue;
-                    line = line.trim();
-                    if (line.contains(" ")) {
-                        String[] parts = line.split("\\s+");
-                        if (parts.length >= 2) {
-                            long busy = Long.parseLong(parts[0]);
-                            long total = Long.parseLong(parts[1]);
-                            if (total > 0) return (int)(100 * busy / total);
-                        }
-                    } else {
-                        int v = Integer.parseInt(line.replace("%", "").trim());
-                        if (v >= 0 && v <= 100) return v;
-                    }
-                } catch (Exception e) { /* try next */ }
-            }
-            // v3.2: Mali gpuinfo 差分探测
-            int mali = readMaliGpuLoad();
-            if (mali >= 0) return mali;
-            return -1;
-        }
-
-        private int readMaliGpuLoad() {
-            try {
-                String line = readFirstLine("/sys/class/misc/mali0/device/gpuinfo");
-                if (line == null) return -1;
-                // Mali gpuinfo 格式含 "busy: X ms" 和 "total: Y ms"
-                long busy = 0, total = 0;
-                String[] parts = line.split("[,\\s]+");
-                for (int i = 0; i < parts.length - 1; i++) {
-                    if (parts[i].equalsIgnoreCase("busy") || parts[i].equalsIgnoreCase("gpu_busy")) {
-                        try { busy = Long.parseLong(parts[i + 1].replaceAll("[^0-9]", "")); } catch (Exception e) { /* ignore */ }
-                    }
-                    if (parts[i].equalsIgnoreCase("total") || parts[i].equalsIgnoreCase("gpu_total")) {
-                        try { total = Long.parseLong(parts[i + 1].replaceAll("[^0-9]", "")); } catch (Exception e) { /* ignore */ }
-                    }
-                }
-                if (maliReady && total > maliGpuTotalMs) {
-                    int load = (int)(100 * (busy - maliGpuBusyMs) / (total - maliGpuTotalMs));
-                    maliGpuBusyMs = busy;
-                    maliGpuTotalMs = total;
-                    return Math.max(0, Math.min(100, load));
-                }
-                maliGpuBusyMs = busy;
-                maliGpuTotalMs = total;
-                maliReady = true;
-            } catch (Exception e) { /* ignore */ }
-            return -1;
+            int v = MetricSources.readGpuLoad();
+            if (v >= 0) return v;
+            return MetricSources.readMaliInfoDelta();
         }
 
         private int readGpuClock() {
@@ -2737,6 +3031,8 @@ public final class WinlatorHUD {
                     "/sys/class/kgsl/kgsl-3d0/clock_mhz",
                     "/sys/kernel/gpu/gpu_clock",
                     "/sys/kernel/gpu/gpuclk",
+                    "/sys/kernel/gpu/clock",
+                    "/sys/devices/platform/kgsl-3d0.0/kgsl/kgsl-3d0/gpuclk",
                     "/sys/devices/platform/gpusysfs/gpu_clock",
                     // v3.2: Mali
                     "/sys/class/misc/mali0/device/clock",
@@ -2799,10 +3095,7 @@ public final class WinlatorHUD {
             readCpuLoad();
             readCpuClocks();
             // v3.2: 温度优先级排序
-            cpuTemp = readThermalPrioritized(
-                "cpu-silicon", "cpu-0", "cpu0", "cpu", "soc", "tsens_tz",
-                "tsens", "cluster", "big", "little", "cputop", "s5p-tmu"
-            );
+            cpuTemp = MetricSources.readTempC(MetricSources.cpuTempPaths());
         }
 
         // v4.0: CPU 负载改进程口径——/proc/<pid>/stat 的 utime+stime 对墙钟差值，
@@ -3064,42 +3357,6 @@ public final class WinlatorHUD {
             } catch (Exception e) { /* ignore */ }
         }
 
-        // v3.2: 温度 zone 优先级排序探测
-        private int readThermalPrioritized(String... priorities) {
-            try {
-                File dir = new File("/sys/class/thermal");
-                if (!dir.isDirectory()) return -1;
-                File[] zones = dir.listFiles(new FileFilter() {
-                    @Override public boolean accept(File f) {
-                        return f.getName().startsWith("thermal_zone");
-                    }
-                });
-                if (zones == null) return -1;
-                // 按优先级匹配
-                for (String kw : priorities) {
-                    for (File z : zones) {
-                        String type = readFirstLine(z.getAbsolutePath() + "/type");
-                        if (type != null && type.trim().toLowerCase().contains(kw.toLowerCase())) {
-                            int temp = (int) readLong(z.getAbsolutePath() + "/temp");
-                            if (temp > 1000) temp /= 1000;
-                            if (temp > 0 && temp < 150) return temp;
-                        }
-                    }
-                }
-                // 兜底：第一个合理温度
-                for (File z : zones) {
-                    int temp = (int) readLong(z.getAbsolutePath() + "/temp");
-                    if (temp > 1000) temp /= 1000;
-                    if (temp >= 20 && temp <= 100) return temp;
-                }
-            } catch (Exception e) { /* ignore */ }
-            return -1;
-        }
-
-        private int readThermal(String... keywords) {
-            return readThermalPrioritized(keywords);
-        }
-
         // ==================== 诊断报告 ====================
         String buildDiagnosticsReport(Context ctx) {
             StringBuilder r = new StringBuilder(4096);
@@ -3113,29 +3370,14 @@ public final class WinlatorHUD {
             r.append(nl);
 
             r.append("--- GPU 探测 ---").append(nl);
-            String[] gpuLoadCandidates = {
-                "/sys/class/kgsl/kgsl-3d0/gpubusy",
-                "/sys/class/kgsl/kgsl-3d0/gpu_busy_percentage",
-                "/sys/class/kgsl/kgsl-3d0/devfreq/gpu_load",
-                "/sys/class/kgsl/kgsl-3d0/load",
-                "/sys/kernel/gpu/gpu_busy",
-                "/sys/kernel/gpu/gpu_busy_percent",
-                "/sys/devices/platform/gpusysfs/gpu_busy",
-                "/sys/class/misc/mali0/device/gpu_utilization",
-                "/sys/class/misc/mali0/device/gpuinfo",
-            };
-            r.append("GPU使用率路径:").append(nl);
-            for (String p : gpuLoadCandidates) {
-                File f = new File(p);
-                if (f.exists()) {
-                    String val = f.canRead() ? readFirstLine(p) : "存在但不可读";
-                    r.append("  [可读] ").append(p).append(" = ").append(val != null ? val.trim() : "?").append(nl);
-                }
+            r.append("GPU使用率节点(已探测):").append(nl);
+            for (String p : MetricSources.gpuLoadPaths()) {
+                String val = readFirstLine(p);
+                r.append("  ").append(p).append(" = ").append(val != null ? val.trim() : "空/不可读").append(nl);
             }
-            if (gpuLoadPaths != null) for (String p : gpuLoadPaths) {
-                r.append("  [devfreq] ").append(p).append(nl);
-            }
-            r.append("Mali gpuinfo差分: ").append(maliReady ? "已就绪" : "未就绪(首次采样)").append(nl);
+            if (MetricSources.gpuLoadPaths().isEmpty()) r.append("  未发现任何可读节点").append(nl);
+            r.append("Mali gpuinfo: ").append(MetricSources.maliInfoFile())
+             .append(" / 差分").append(MetricSources.maliInfoReady() ? "已就绪" : "未就绪(首次采样)").append(nl);
             r.append("当前GPU使用率: ").append(gpuLoad >= 0 ? gpuLoad + "%" : "读取失败(-1)").append(nl);
             r.append("当前GPU频率: ").append(gpuClock >= 0 ? gpuClock + " MHz" : "读取失败(-1)").append(nl);
             r.append("当前GPU温度: ").append(gpuTemp >= 0 ? gpuTemp + "°C" : "读取失败(-1)").append(nl);
@@ -3159,22 +3401,15 @@ public final class WinlatorHUD {
 
             r.append("--- 温度探测 ---").append(nl);
             try {
-                File dir = new File("/sys/class/thermal");
-                if (dir.isDirectory()) {
-                    File[] zones = dir.listFiles(new FileFilter() {
-                        @Override public boolean accept(File f) { return f.getName().startsWith("thermal_zone"); }
-                    });
-                    if (zones != null) {
-                        for (File z : zones) {
-                            String type = readFirstLine(z.getAbsolutePath() + "/type");
-                            int temp = (int) readLong(z.getAbsolutePath() + "/temp");
-                            if (temp > 1000) temp /= 1000;
-                            r.append("  ").append(z.getName()).append(": type=")
-                             .append(type != null ? type.trim() : "?")
-                             .append(", temp=").append(temp).append("°C").append(nl);
-                        }
-                    }
+                List<String[]> list = MetricSources.zones();
+                if (list.isEmpty()) r.append("  两个 thermal 根都没枚举到温区").append(nl);
+                for (String[] z : list) {
+                    int temp = (int) readLong(z[1]);
+                    r.append("  ").append(z[0]).append(" = ").append(temp).append(" raw -> ")
+                     .append(MetricSources.scaleTempDesc(temp)).append(nl);
                 }
+                r.append("  CPU温区优先序列: ").append(MetricSources.cpuTempPaths()).append(nl);
+                r.append("  GPU温区优先序列: ").append(MetricSources.gpuTempPaths()).append(nl);
             } catch (Exception e) { r.append("  无法枚举thermal_zone").append(nl); }
             r.append(nl);
 
