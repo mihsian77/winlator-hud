@@ -4,11 +4,19 @@
 *.aab
 *.dex
 *.class
-bin/ gen/ out/ release/
-.gradle/ build/
+bin/
+gen/
+out/
+release/
+.gradle/
+build/
 local.properties
 *.log
-*.iml .idea/
-*.jks *.keystore
-.externalNativeBuild .cxx/
-.DS_Store Thumbs.db
+*.iml
+.idea/
+*.jks
+*.keystore
+.externalNativeBuild
+.cxx/
+.DS_Store
+Thumbs.db
