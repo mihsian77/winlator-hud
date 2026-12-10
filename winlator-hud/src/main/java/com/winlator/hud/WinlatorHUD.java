@@ -432,6 +432,17 @@ public final class WinlatorHUD {
         sWineVersion = wineVersion != null ? wineVersion : "";
     }
 
+    /** v4.0: 机型标识自动识别（Build），无需宿主传参；SoC 取不到就只给机型 */
+    private static String deviceLabel() {
+        String soc = "";
+        if (Build.VERSION.SDK_INT >= 31) soc = Build.SOC_MODEL;
+        if (soc == null || soc.isEmpty()) soc = Build.HARDWARE;
+        return Build.MODEL + (soc == null || soc.isEmpty() ? "" : " · " + soc);
+    }
+
+    /** v4.0: 机型短标识（窄块/卡片用，只给机型名防溢出） */
+    private static String deviceShort() { return Build.MODEL; }
+
     /** v3.2+ 设置 DX 版本（MEGA 模式显示） */
     public static void setDxVersion(String dxVersion) {
         sDxVersion = dxVersion != null ? dxVersion : "";
@@ -1414,10 +1425,10 @@ public final class WinlatorHUD {
                                m.diskWriteKBs >= 0 ? fmt1(m.diskWriteKBs / 1024f) + "M/s" : "N/A" },
                 new int[] { SHOW_NETWORK, SHOW_NETWORK, 0, 0 }, C_DIM);
             drawParamBlock(canvas, bx + bw + gap, 6 * dp + bh * 2, bw, "\u5bb9\u5668\u73af\u5883",
-                new String[] { "\u6e32\u67d3", "Wine", "\u5206\u8fa8\u7387", "\u6e29\u63a7" },
-                new String[] { sDxVersion.isEmpty() ? "-" : sDxVersion, sWineVersion.isEmpty() ? "-" : sWineVersion,
-                               sResolution.isEmpty() ? "-" : sResolution, m.thermalStatus == 0 ? "\u6b63\u5e38" : "\u8282\u6d41" + m.thermalStatus },
-                new int[] { SHOW_DX_VERSION, SHOW_WINE_VERSION, SHOW_RESOLUTION, 0 }, C_DIM);
+                new String[] { "\u673a\u578b", "\u6e32\u67d3", "Wine", "\u5206\u8fa8\u7387" },
+                new String[] { deviceShort(), sDxVersion.isEmpty() ? "-" : sDxVersion, sWineVersion.isEmpty() ? "-" : sWineVersion,
+                               sResolution.isEmpty() ? "-" : sResolution },
+                new int[] { 0, SHOW_DX_VERSION, SHOW_WINE_VERSION, SHOW_RESOLUTION }, C_DIM);
         }
 
 
@@ -1516,9 +1527,9 @@ public final class WinlatorHUD {
             if (has(SHOW_EXE_NAME)) {
                 y = drawerRow(canvas, x, y, w, "EXE", m.exeName.isEmpty() ? "-" : m.exeName, C_DIM, rowH);
             }
-            any = has(SHOW_DX_VERSION) || has(SHOW_ENGINE) || has(SHOW_WINE_VERSION) || has(SHOW_RESOLUTION) || has(SHOW_REFRESH_RATE);
-            if (any) {
-                y = drawerTitle(canvas, x, y, w, "\u5bb9\u5668\u73af\u5883", titleH);
+            // 机型自动识别（Build）常显；其余按开关
+            y = drawerTitle(canvas, x, y, w, "\u5bb9\u5668\u73af\u5883", titleH);
+            y = drawerRow(canvas, x, y, w, "\u673a\u578b", deviceLabel(), C_DIM, rowH);
                 if (has(SHOW_DX_VERSION) || has(SHOW_ENGINE)) {
                     v = new StringBuilder(16);
                     if (has(SHOW_DX_VERSION)) v.append(sDxVersion.isEmpty() ? "-" : sDxVersion);
@@ -1531,7 +1542,6 @@ public final class WinlatorHUD {
                 if (has(SHOW_RESOLUTION) || has(SHOW_REFRESH_RATE)) {
                     y = drawerRow(canvas, x, y, w, "\u5206\u8fa8\u7387@\u5237\u65b0\u7387", sResolution.isEmpty() ? "-" : sResolution, C_DIM, rowH);
                 }
-            }
         }
 
 
@@ -1572,7 +1582,7 @@ public final class WinlatorHUD {
                 case 4: return has(SHOW_GRAPH) || has(SHOW_FRAMETIME);
                 case 5: return has(SHOW_BATTERY) || has(SHOW_BAT_POWER) || has(SHOW_BAT_TIME);
                 case 6: return true;  // 磁盘 I/O 无独立开关，NET·DISK 卡常显
-                case 7: return has(SHOW_DX_VERSION) || has(SHOW_WINE_VERSION) || has(SHOW_RESOLUTION) || has(SHOW_DURATION) || has(SHOW_EXE_NAME);
+                case 7: return true;  // \u673a\u578b\u5e38\u663e\uff0cENV \u5361\u4e0d\u6298\u53e0
             }
             return false;
         }
@@ -1743,12 +1753,10 @@ public final class WinlatorHUD {
                             String s = sResolution.isEmpty() ? "-" : sResolution;
                             formText(canvas, s, tx + cw - 16 * dp - textW(s, smallTextSize), ry, smallTextSize, C_DIM);
                         }
-                        if (has(SHOW_DURATION)) {
-                            ry += 15 * dp;
-                            formLabel(canvas, "\u4f1a\u8bdd", tx, ry, smallTextSize);
-                            String s = fmtDuration(t.elapsedSec);
-                            formText(canvas, s, tx + cw - 16 * dp - textW(s, smallTextSize), ry, smallTextSize, C_DIM);
-                        }
+                        ry += 15 * dp;
+                        formLabel(canvas, "\u673a\u578b", tx, ry, smallTextSize);
+                        String sd = deviceShort();
+                        formText(canvas, sd, tx + cw - 16 * dp - textW(sd, smallTextSize), ry, smallTextSize, C_DIM);
                         if (has(SHOW_EXE_NAME)) {
                             ry += 15 * dp;
                             formLabel(canvas, m.exeName.isEmpty() ? "-" : m.exeName, tx, ry, smallTextSize);
