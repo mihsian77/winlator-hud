@@ -8,9 +8,12 @@ import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewGroup.LayoutParams;
 import android.widget.Button;
 import android.widget.CheckBox;
+import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -31,6 +34,9 @@ public class MainActivity extends Activity {
     private final Random random = new Random();
 
     private TextView status;
+    private ScrollView panel;
+    private Button panelFab;
+    private ImageView bgImage;
     private boolean simulating;
     private boolean hudOn;
     private boolean movable;
@@ -74,12 +80,23 @@ public class MainActivity extends Activity {
     }
 
     private View buildUi() {
+        FrameLayout frame = new FrameLayout(this);
+
+        // 背景：假一条游戏实机画面，HUD 叠在上面才看得出真实观感（点「纯色/场景」可切回纯色）
+        bgImage = new ImageView(this);
+        bgImage.setImageResource(R.drawable.game_scene);
+        bgImage.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        frame.addView(bgImage, new FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+        View scrim = new View(this);
+        scrim.setBackgroundColor(0x33000000);
+        frame.addView(scrim, new FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+
         ScrollView scroll = new ScrollView(this);
-        scroll.setBackgroundColor(0xFF101018);
+        scroll.setBackgroundColor(0xE60B0D14);
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(dp(16), dp(12), dp(16), dp(24));
+        root.setPadding(dp(14), dp(12), dp(14), dp(24));
         scroll.addView(root);
 
         TextView title = new TextView(this);
@@ -172,10 +189,35 @@ public class MainActivity extends Activity {
         ));
 
         root.addView(row(
-                button("模拟帧率 开/关", v -> toggleSim())
+                button("模拟帧率 开/关", v -> toggleSim()),
+                button("纯色/场景", v -> {
+                    bgImage.setVisibility(bgImage.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE);
+                    status(bgImage.getVisibility() == View.VISIBLE ? "背景：游戏场景" : "背景：纯色");
+                })
         ));
 
-        return scroll;
+        root.addView(row(button("收起面板（截图用）", v -> togglePanel(false))));
+
+        FrameLayout.LayoutParams plp = new FrameLayout.LayoutParams(dp(330), LayoutParams.MATCH_PARENT);
+        plp.gravity = Gravity.START;
+        frame.addView(scroll, plp);
+        panel = scroll;
+
+        panelFab = button("面板", v -> togglePanel(true));
+        FrameLayout.LayoutParams flp = new FrameLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
+        flp.gravity = Gravity.TOP | Gravity.START;
+        flp.leftMargin = dp(8);
+        flp.topMargin = dp(8);
+        panelFab.setVisibility(View.GONE);
+        frame.addView(panelFab, flp);
+
+        return frame;
+    }
+
+    /** 收起/展开左侧控制面板：收起后整屏只剩游戏画面和 HUD */
+    private void togglePanel(boolean show) {
+        if (panel != null) panel.setVisibility(show ? View.VISIBLE : View.GONE);
+        if (panelFab != null) panelFab.setVisibility(show ? View.GONE : View.VISIBLE);
     }
 
     private TextView label(String text) {
@@ -232,6 +274,11 @@ public class MainActivity extends Activity {
         WinlatorHUD.setGameInfo("DXVK", "1920x1080", "Wine 10.2");
         WinlatorHUD.setDxVersion("DX11");
         WinlatorHUD.setHudMovable(movable);
+        // 起来就喂假帧：不然 HUD 挂着 0 FPS，看着像坏的
+        if (ok && !simulating) {
+            simulating = true;
+            handler.post(simTick);
+        }
         status(ok ? "HUD 已启动（点形态按钮切换）" : "HUD 启动失败，看日志");
     }
 

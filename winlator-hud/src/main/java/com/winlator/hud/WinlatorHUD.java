@@ -43,6 +43,8 @@ import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.LinearGradient;
+import android.graphics.Shader;
 import android.graphics.Paint;
 import android.graphics.PixelFormat;
 import android.graphics.RectF;
@@ -680,6 +682,7 @@ public final class WinlatorHUD {
         private int smallRowH;
         private int pad;
         private int graphH;
+        private int topInset;
 
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint bgPaint = new Paint();
@@ -730,6 +733,8 @@ public final class WinlatorHUD {
             strokePaint.setStyle(Paint.Style.STROKE);
             strokePaint.setStrokeWidth(1);
             lockPaint.setStyle(Paint.Style.FILL);
+            int sbId = ctx.getResources().getIdentifier("status_bar_height", "dimen", "android");
+            topInset = sbId > 0 ? ctx.getResources().getDimensionPixelSize(sbId) : (int)(24 * dp);
             setBackgroundColor(Color.TRANSPARENT);
         }
 
@@ -1287,7 +1292,7 @@ public final class WinlatorHUD {
                 case FORM_HANDHELD: return new int[] { (int)(400 * dp), (int)(208 * dp) };
                 case FORM_DRAWER:   return new int[] { (int)(216 * dp), (int)(436 * dp) };
                 case FORM_CANVAS:   return new int[] { (int)(472 * dp), (int)(224 * dp) };
-                case FORM_RIBBON:   return new int[] { (int)(660 * dp), (int)((ribbonExpanded ? 36 : 20) * dp) };
+                case FORM_RIBBON:   return new int[] { (int)(660 * dp), (int)((ribbonExpanded ? 36 : 20) * dp) + topInset };
             }
             return new int[] { 400, (int)(40 * dp) };
         }
@@ -1325,18 +1330,12 @@ public final class WinlatorHUD {
             canvas.scale(hudScale, hudScale);
             float nw = w / hudScale, nh = h / hudScale;
             if (form == FORM_RIBBON) {
-                canvas.translate(offsetX, 0);
+                canvas.translate(offsetX, topInset);
                 drawRibbonForm(canvas, m, t, nw);
             } else {
                 if (form != FORM_CANVAS) {
                     bgRect.set(0, 0, nw, nh);
-                    bgPaint.setColor((bgAlpha << 24) | 0x000000);
-                    canvas.drawRoundRect(bgRect, 6 * dp, 6 * dp, bgPaint);
-                    if (outlineIntensity > 0) {
-                        strokePaint.setStrokeWidth(1);
-                        strokePaint.setColor(Color.argb((int)(outlineIntensity * 0x33), 255, 255, 255));
-                        canvas.drawRoundRect(bgRect, 6 * dp, 6 * dp, strokePaint);
-                    }
+                    drawPanelBg(canvas, nw, nh);
                 }
                 canvas.translate(offsetX + pad, pad);
                 if (form == FORM_HANDHELD) drawGaugeForm(canvas, m, t);
@@ -1346,14 +1345,41 @@ public final class WinlatorHUD {
             canvas.restore();
         }
 
+        private LinearGradient panelGrad;
+        private float panelGradW = -1, panelGradH = -1;
+        private int panelGradAlpha = -1;
+
+        /** 非画布形态的底板：上亮下暗的渐变 + 一圈细描边 + 顶部高光线 */
+        private void drawPanelBg(Canvas canvas, float w, float h) {
+            // 透明度变了要重建渐变，否则滑块动了面板不变
+            if (panelGrad == null || panelGradAlpha != bgAlpha || Math.abs(panelGradW - w) > 1 || Math.abs(panelGradH - h) > 1) {
+                int top = (bgAlpha << 24) | 0x111926;
+                int bottom = (bgAlpha << 24) | 0x05070B;
+                panelGrad = new LinearGradient(0, 0, 0, h, top, bottom, Shader.TileMode.CLAMP);
+                panelGradW = w;
+                panelGradH = h;
+                panelGradAlpha = bgAlpha;
+            }
+            bgPaint.setShader(panelGrad);
+            canvas.drawRoundRect(bgRect, 10 * dp, 10 * dp, bgPaint);
+            bgPaint.setShader(null);
+            strokePaint.setStrokeWidth(1);
+            strokePaint.setColor(Color.argb((int) (0x28 + outlineIntensity * 0x24), 255, 255, 255));
+            canvas.drawRoundRect(bgRect, 10 * dp, 10 * dp, strokePaint);
+            paint.setColor(0x12FFFFFF);
+            paint.setStrokeWidth(1);
+            canvas.drawLine(bgRect.left + 14 * dp, bgRect.top + 0.5f, bgRect.right - 14 * dp, bgRect.top + 0.5f, paint);
+        }
+
         private void drawArcRing(Canvas canvas, float cx, float cy, float r, float frac, int color) {
             RectF rect = new RectF(cx - r, cy - r, cx + r, cy + r);
             strokePaint.setStrokeWidth(7 * dp);
             strokePaint.setColor(0x22FFFFFF);
             canvas.drawArc(rect, 135, 270, false, strokePaint);
-            if (frac >= 0) {
+            // 0 值不画进度：圆头笔刷会在起点留一个点，看起来像坏的
+            if (frac > 0.002f) {
                 strokePaint.setColor(skinValueColor(color));
-                canvas.drawArc(rect, 135, 270 * Math.max(0f, Math.min(1f, frac)), false, strokePaint);
+                canvas.drawArc(rect, 135, 270 * Math.min(1f, frac), false, strokePaint);
             }
         }
 
@@ -1363,6 +1389,9 @@ public final class WinlatorHUD {
             int visible = 0;
             for (int i = 0; i < flags.length; i++) if (flags[i] == 0 || has(flags[i])) visible++;
             if (visible == 0) return;
+            bgPaint.setColor(skinValueColor(color));
+            canvas.drawRoundRect(new RectF(x - 4 * dp, y + smallTextSize - 6 * dp,
+                    x - 2 * dp, y + smallTextSize + 1 * dp), 1 * dp, 1 * dp, bgPaint);
             formLabel(canvas, title, x, y + smallTextSize, smallTextSize + 1);
             int row = 0;
             for (int i = 0; i < labels.length; i++) {
@@ -1379,6 +1408,20 @@ public final class WinlatorHUD {
         /** FORM_HANDHELD 掌机仪表：三弧负载 + 中央 FPS 集群 + 六块参数；逐值开关生效，隐藏行上移 */
         private void drawGaugeForm(Canvas canvas, SystemMetrics m, FrameTracker t) {
             float cx = 88 * dp, cy = 96 * dp;
+            bgPaint.setColor(0x1A000000);
+            canvas.drawCircle(cx, cy, 36 * dp, bgPaint);
+            strokePaint.setStrokeWidth(1);
+            strokePaint.setColor(0x1FFFFFFF);
+            canvas.drawCircle(cx, cy, 36 * dp, strokePaint);
+            // 外圈刻度：24 格，和弧起点 135° 对齐
+            for (int i = 0; i <= 24; i++) {
+                double a = Math.toRadians(135 + i * (360.0 / 24.0));
+                float r0 = 72 * dp, r1 = (i % 6 == 0 ? 76 : 74) * dp;
+                strokePaint.setColor(i % 6 == 0 ? 0x40FFFFFF : 0x1FFFFFFF);
+                strokePaint.setStrokeWidth(i % 6 == 0 ? 1.4f : 1f);
+                canvas.drawLine(cx + (float) Math.cos(a) * r0, cy + (float) Math.sin(a) * r0,
+                        cx + (float) Math.cos(a) * r1, cy + (float) Math.sin(a) * r1, strokePaint);
+            }
             if (has(SHOW_GPU_LOAD) || has(SHOW_GPU_TEMP) || has(SHOW_GPU_CLOCK) || has(SHOW_VRAM)) {
                 drawArcRing(canvas, cx, cy, 68 * dp, m.gpuLoad >= 0 ? m.gpuLoad / 100f : -1, C_GPU);
             }
@@ -1417,10 +1460,11 @@ public final class WinlatorHUD {
                                m.cpuClock >= 0 ? (m.cpuClock / 1000f) + "GHz" : "-", m.coreCount + "\u6838" },
                 new int[] { SHOW_CPU_LOAD, SHOW_CPU_TEMP, SHOW_CPU_CLOCK, SHOW_CPU_CORES }, C_CPU);
             drawParamBlock(canvas, bx, 6 * dp + bh, bw, "\u5185\u5b58",
-                new String[] { "RAM", "\u5360\u7528", "Swap", "\u663e\u5b58" },
+                new String[] { "RAM", "\u5360\u7528", "\u53ef\u7528", "Swap" },
                 new String[] { fmt1(m.ramGib) + "G", m.ramPercent + "%",
-                               m.swapGib >= 0 ? fmt1(m.swapGib) + "G" : "-", m.vramGib >= 0 ? fmt1(m.vramGib) + "G" : "-" },
-                new int[] { SHOW_RAM, SHOW_RAM, SHOW_SWAP, SHOW_VRAM }, C_RAM);
+                               fmt1(Math.max(0f, m.ramTotalGib - m.ramGib)) + "G",
+                               m.swapGib >= 0 ? fmt1(m.swapGib) + "G" : "-" },
+                new int[] { SHOW_RAM, SHOW_RAM, SHOW_RAM, SHOW_SWAP }, C_RAM);
             drawParamBlock(canvas, bx + bw + gap, 6 * dp + bh, bw, "\u7535\u6e90",
                 new String[] { "\u7535\u91cf", "\u7535\u6c60\u6e29", "\u529f\u8017", "\u5269\u4f59" },
                 new String[] { m.batPercent + "%", m.batTemp >= 0 ? fmt1(m.batTemp) + "\u00b0C" : "-",
@@ -1595,6 +1639,25 @@ public final class WinlatorHUD {
             return false;
         }
 
+        private LinearGradient cardGrad;
+        private float cardGradH = -1;
+
+        private void drawCardBg(Canvas canvas, RectF r) {
+            if (cardGrad == null || Math.abs(cardGradH - r.height()) > 1) {
+                cardGrad = new LinearGradient(0, r.top, 0, r.bottom, 0xE6161424, 0xE60A0812, Shader.TileMode.CLAMP);
+                cardGradH = r.height();
+            }
+            bgPaint.setShader(cardGrad);
+            canvas.drawRoundRect(r, 9 * dp, 9 * dp, bgPaint);
+            bgPaint.setShader(null);
+            strokePaint.setStrokeWidth(1);
+            strokePaint.setColor(0x2AFFFFFF);
+            canvas.drawRoundRect(r, 9 * dp, 9 * dp, strokePaint);
+            paint.setColor(0x14FFFFFF);
+            paint.setStrokeWidth(1);
+            canvas.drawLine(r.left + 10 * dp, r.top + 0.5f, r.right - 10 * dp, r.top + 0.5f, paint);
+        }
+
         private void drawCanvasForm(Canvas canvas, SystemMetrics m, FrameTracker t) {
             float cw = 108 * dp, ch = 100 * dp, gap = 8 * dp;
             for (int i = 0; i < 8; i++) {
@@ -1602,11 +1665,7 @@ public final class WinlatorHUD {
                 float x = (i % 4) * (cw + gap) + cardDX[i];
                 float y = (i / 4) * (ch + gap) + cardDY[i];
                 cardRects[i] = new RectF(x, y, x + cw, y + ch);
-                bgPaint.setColor(0xE6100E1A);
-                canvas.drawRoundRect(cardRects[i], 8 * dp, 8 * dp, bgPaint);
-                strokePaint.setStrokeWidth(1);
-                strokePaint.setColor(0x26FFFFFF);
-                canvas.drawRoundRect(cardRects[i], 8 * dp, 8 * dp, strokePaint);
+                drawCardBg(canvas, cardRects[i]);
                 float tx = x + 8 * dp;
                 float ty = y + 6 * dp + smallTextSize;
                 float ry;
@@ -1765,9 +1824,9 @@ public final class WinlatorHUD {
                         formLabel(canvas, "\u673a\u578b", tx, ry, smallTextSize);
                         String sd = deviceShort();
                         formText(canvas, sd, tx + cw - 16 * dp - textW(sd, smallTextSize), ry, smallTextSize, C_DIM);
-                        if (has(SHOW_EXE_NAME)) {
+                        if (has(SHOW_EXE_NAME) && !m.exeName.isEmpty()) {
                             ry += 15 * dp;
-                            formLabel(canvas, m.exeName.isEmpty() ? "-" : m.exeName, tx, ry, smallTextSize);
+                            formLabel(canvas, m.exeName, tx, ry, smallTextSize);
                         }
                         break;
                     }
@@ -2528,7 +2587,7 @@ public final class WinlatorHUD {
         int gpuLoad = -1, gpuTemp = -1, gpuClock = -1;
         float vramGib = -1;
         int cpuLoad = -1, cpuTemp = -1, cpuClock = -1;
-        float ramGib = 0, ramPercent = 0, swapGib = -1;
+        float ramGib = 0, ramPercent = 0, swapGib = -1, ramTotalGib = 0;
         int batPercent = 0, batTemp = -1;
         float batPower = -1, batTimeMin = -1;
         float netDownKB = 0, netUpKB = 0;
@@ -2778,6 +2837,35 @@ public final class WinlatorHUD {
                 return -1;
             }
 
+            // 选中的温区固定住：主温区偶尔读空时不要漂到 cluster/soc 上去，否则数值会跳
+            private static String cpuZone, gpuZone;
+
+            static int readCpuTemp() {
+                int c = readOneTemp(cpuZone);
+                if (c > 0) return c;
+                for (String p : cpuTempPaths()) {
+                    c = readOneTemp(p);
+                    if (c > 0) { cpuZone = p; return c; }
+                }
+                return -1;
+            }
+
+            static int readGpuTemp() {
+                int c = readOneTemp(gpuZone);
+                if (c > 0) return c;
+                for (String p : gpuTempPaths()) {
+                    c = readOneTemp(p);
+                    if (c > 0) { gpuZone = p; return c; }
+                }
+                return -1;
+            }
+
+            private static int readOneTemp(String p) {
+                if (p == null) return -1;
+                int raw = (int) readLong(p);
+                return scaleTempC(raw);
+            }
+
             /** GPU 负载节点：静态并集 + devfreq 遍历（排除总线节点），只收可读的 */
             private static synchronized List<String> gpuLoadPaths() {
                 if (gpuLoadPaths != null) return gpuLoadPaths;
@@ -3011,7 +3099,7 @@ public final class WinlatorHUD {
         private void readGpu() {
             gpuLoad = readGpuLoad();
             gpuClock = readGpuClock();
-            gpuTemp = MetricSources.readTempC(MetricSources.gpuTempPaths());
+            gpuTemp = MetricSources.readGpuTemp();
             vramGib = readVram();
         }
 
@@ -3083,6 +3171,9 @@ public final class WinlatorHUD {
             String[] paths = {
                 "/sys/class/kgsl/kgsl-3d0/gpumem",
                 "/sys/class/kgsl/kgsl-3d0/gpumem_mapped",
+                "/sys/class/kgsl/kgsl-3d0/gpu_memory",
+                "/sys/class/kgsl/kgsl-3d0/mem_mapped",
+                "/sys/class/kgsl/kgsl-3d0/mem_used",
             };
             for (String p : paths) {
                 long v = readLong(p);
@@ -3095,7 +3186,7 @@ public final class WinlatorHUD {
             readCpuLoad();
             readCpuClocks();
             // v3.2: 温度优先级排序
-            cpuTemp = MetricSources.readTempC(MetricSources.cpuTempPaths());
+            cpuTemp = MetricSources.readCpuTemp();
         }
 
         // v4.0: CPU 负载改进程口径——/proc/<pid>/stat 的 utime+stime 对墙钟差值，
@@ -3176,6 +3267,7 @@ public final class WinlatorHUD {
                 am.getMemoryInfo(mi);
                 long used = mi.totalMem - mi.availMem;
                 ramGib = used / 1_073_741_824f;
+                ramTotalGib = mi.totalMem / 1_073_741_824f;
                 ramPercent = mi.totalMem > 0 ? (int)(100 * used / mi.totalMem) : 0;
             } catch (Exception e) { ramGib = 0; ramPercent = 0; }
             try {
@@ -3203,23 +3295,64 @@ public final class WinlatorHUD {
 
         // v3.6: 功耗三级回退（参考 Xnick417x/WinNative FrameRating）
         // 1. BatteryManager 官方 API  2. /sys/class/power_supply/battery/current_now  3. /sys/class/power_supply/bms/current_now
-        private float getBatteryCurrentAmps() {
+        /** 功耗：power_now（µW）优先，其次电流×电压；算出来不在 0.1-30W 的直接丢弃 */
+        private float readBatteryPowerW(int voltageMilliV) {
+            String[] powerPaths = {
+                "/sys/class/power_supply/battery/power_now",
+                "/sys/class/power_supply/bms/power_now",
+                "/sys/class/power_supply/main/power_now"
+            };
+            for (String p : powerPaths) {
+                long raw = readLong(p);
+                if (raw > 0) {
+                    float w = raw / 1_000_000f;
+                    if (w >= 0.1f && w <= 30f) return w;
+                }
+            }
             long currentRaw = 0;
             try {
                 BatteryManager bm = (BatteryManager) context.getSystemService(Context.BATTERY_SERVICE);
                 if (bm != null) currentRaw = bm.getLongProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW);
             } catch (Exception e) { /* fall through */ }
-            if (currentRaw == 0 || currentRaw == Long.MIN_VALUE) {
-                currentRaw = readLong("/sys/class/power_supply/battery/current_now");
-            }
-            if (currentRaw == 0 || currentRaw == Long.MIN_VALUE) {
-                currentRaw = readLong("/sys/class/power_supply/bms/current_now");
-            }
+            if (currentRaw == 0 || currentRaw == Long.MIN_VALUE) currentRaw = readLong("/sys/class/power_supply/battery/current_now");
+            if (currentRaw == 0 || currentRaw == Long.MIN_VALUE) currentRaw = readLong("/sys/class/power_supply/bms/current_now");
             if (currentRaw == 0 || currentRaw == Long.MIN_VALUE) return -1f;
-            long abs = Math.abs(currentRaw);
-            // 单位自适应：<20000 视为 mA，否则 µA（参考 Xnick 实现）
-            if (abs < 20000) return abs / 1000f;
-            return abs / 1_000_000f;
+            if (voltageMilliV <= 0) return -1f;
+            float ampsUa = Math.abs(currentRaw) / 1_000_000f;   // 按 µA 解
+            float ampsMa = Math.abs(currentRaw) / 1000f;        // 按 mA 解
+            float volts = voltageMilliV / 1000f;
+            float wUa = ampsUa * volts;
+            if (wUa >= 0.1f && wUa <= 30f) return wUa;
+            float wMa = ampsMa * volts;
+            if (wMa >= 0.1f && wMa <= 30f) return wMa;
+            return -1f;
+        }
+
+        /** 电池容量（Wh）：charge_full（µAh）或 energy_full（µWh），都没有就返回 -1 */
+        private float batteryCapacityWh(int voltageMilliV) {
+            String[] chargePaths = {
+                "/sys/class/power_supply/battery/charge_full",
+                "/sys/class/power_supply/bms/charge_full"
+            };
+            for (String p : chargePaths) {
+                long uah = readLong(p);
+                if (uah > 0 && voltageMilliV > 0) {
+                    float wh = (uah / 1_000_000f) * (voltageMilliV / 1000f);
+                    if (wh > 1f && wh < 200f) return wh;
+                }
+            }
+            String[] energyPaths = {
+                "/sys/class/power_supply/battery/energy_full",
+                "/sys/class/power_supply/bms/energy_full"
+            };
+            for (String p : energyPaths) {
+                long uwh = readLong(p);
+                if (uwh > 0) {
+                    float wh = uwh / 1_000_000f;
+                    if (wh > 1f && wh < 200f) return wh;
+                }
+            }
+            return -1f;
         }
 
         private void readBattery() {
@@ -3233,20 +3366,21 @@ public final class WinlatorHUD {
                     batTemp = battery.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, -1);
                     if (batTemp > 100) batTemp = batTemp / 10;
                     int voltage = battery.getIntExtra(BatteryManager.EXTRA_VOLTAGE, -1);
-                    // v3.6: 三级回退功耗（替代原 broadcast extra current_now）
-                    float amps = getBatteryCurrentAmps();
-                    if (voltage > 0 && amps > 0) {
-                        batPower = (voltage / 1000f) * amps;
-                    } else {
-                        batPower = -1;
-                    }
-                    if (batPower > 0.1 && batPercent < 100) {
-                        int capacity = battery.getIntExtra(BatteryManager.EXTRA_SCALE, 4000);
-                        float capacityWh = capacity * (voltage / 1000f) / 1000;
+                    int status = battery.getIntExtra(BatteryManager.EXTRA_STATUS, -1);
+                    boolean charging = status == BatteryManager.BATTERY_STATUS_CHARGING
+                            || status == BatteryManager.BATTERY_STATUS_FULL;
+                    batPower = readBatteryPowerW(voltage);
+                    // 剩余时间要有真实容量才算；拿不到容量就留空，不拿电量刻度当容量编一个数
+                    float capacityWh = charging ? -1 : batteryCapacityWh(voltage);
+                    if (capacityWh > 0 && batPower > 0.05f && batPercent < 100) {
                         float remainingWh = capacityWh * batPercent / 100f;
                         int estMin = (int)(remainingWh / batPower * 60);
-                        if (batTimeMin < 0) batTimeMin = estMin;
-                        else batTimeMin = batTimeMin * 0.65f + estMin * 0.35f;
+                        if (estMin > 0 && estMin < 24 * 60) {
+                            if (batTimeMin < 0) batTimeMin = estMin;
+                            else batTimeMin = batTimeMin * 0.6f + estMin * 0.4f;
+                        } else {
+                            batTimeMin = -1;
+                        }
                     } else {
                         batTimeMin = -1;
                     }
