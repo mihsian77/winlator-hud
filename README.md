@@ -25,7 +25,7 @@ WinlatorHUD 采用 Android UI 层叠加方案，在 SurfaceFlinger 合成阶段�
 
 - GPU 子系统：多厂商 sysfs 节点自动发现（Adreno / Mali / PowerVR / MediaTek / Exynos），支持使用率、频率、温度、显存三模式探测（kgsl own-pid / sysfs / ActivityManager）
 - CPU 子系统：进程口径使用率（/proc/pid/stat 的 utime+stime 对墙钟差分，默认自身进程，可指定游戏子进程）+ 每核心频率 + thermal zone 优先级排序
-- 磁盘 I/O：按目标进程读 /proc/pid/io 读写速率；未指定目标进程时显示 N/A，不拿宿主进程数据充数
+- 磁盘 I/O：按目标进程读 /proc/pid/io 读写速率；未显式指定时自动发现游戏 .exe 进程兜底，都找不到才显示 N/A，不拿宿主进程数据充数
 - 内存子系统：/proc/meminfo 实时解析 + Swap 统计
 - 电源管理：BatteryManager 状态监听 + 剩余时间指数平滑预测（alpha=0.65）
 - 显示子系统：DisplayManager 刷新率实时同步（@120Hz 等）
@@ -56,11 +56,11 @@ WinlatorHUD.init(this);   // v4.0 起返回 boolean，false 表示已在运行
 // 渲染循环中（vkQueuePresentKHR / eglSwapBuffers 之后）
 WinlatorHUD.recordFrame();
 
-// 可选：设置容器信息。Wine/引擎/容器分辨率是容器内部信息，库层面没有
-// 稳定接口可读，需宿主传；机型/SoC/Android 版本/分辨率刷新率/温控自动识别，不用传
+// 可选：设置容器信息。机型/分辨率刷新率自动识别；Wine/转译层/DX 版本默认由
+// 自动探测从运行进程解析补上（约 2s 一轮，容器一起来就填），setGameInfo 传入值优先
 WinlatorHUD.setGameInfo("DXVK", "1920x1080", "Wine 9.0");
 
-// 可选：指定游戏进程 pid（CPU 口径、磁盘 I/O 口径）
+// 可选：显式指定游戏进程 pid（CPU 口径、磁盘 I/O 口径；不指定则自动发现 .exe 进程）
 WinlatorHUD.setTargetPid(gamePid);
 
 // 可选：形态预设 / 逐值开关 / 外观
@@ -100,7 +100,7 @@ WinlatorHUD.setSkin(WinlatorHUD.SKIN_NEON);
 ## 已知限制
 
 - GPU 负载在无 sysfs 权限的设备上显示 -；未引入 native 层（kgsl）兜底，保持单文件纯 Java
-- 磁盘 I/O 需要 setTargetPid() 指定目标进程，否则显示 N/A
+- 磁盘 I/O 依赖目标进程：默认自动发现游戏 .exe 进程，自动发现不到且未调用 setTargetPid() 时才显示 N/A
 - CPU 使用率为进程口径、按 0-100 显示，多线程打满多核时会被截到 100
 - v4.0 的 init() 返回值由 void 改为 boolean，源码集成方需重新编译
 
