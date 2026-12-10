@@ -254,6 +254,7 @@ public final class WinlatorHUD {
 
     // v4.0: 监控目标进程 pid（CPU 负载口径 / 磁盘 IO 口径），未指定时为 -1
     private static volatile int sTargetPid = -1;
+    private static volatile boolean sPidHostSet = false; // v4.0: 宿主显式指定后自动发现不覆盖
 
     // v3.3: 性能记录
     private static RecordingSession sRecording;
@@ -264,6 +265,7 @@ public final class WinlatorHUD {
         @Override public void run() {
             if (sRunning && sMetrics != null) {
                 sMetrics.update();
+                EnvProbe.tick();
                 if (sView != null) sView.postInvalidate();
                 // v3.3: 性能记录采样（IO 线程，零渲染开销）
                 if (sRecording != null && sRecording.isActive()) {
@@ -422,6 +424,7 @@ public final class WinlatorHUD {
 
     public static void setTargetPid(int pid) {
         sTargetPid = pid > 0 ? pid : -1;
+        if (pid > 0) sPidHostSet = true;
         // 切换目标后重置采样基线，避免跨 pid 差分产生脏数据
         if (sMetrics != null) sMetrics.resetSamplingBaseline();
     }
@@ -2356,6 +2359,162 @@ public final class WinlatorHUD {
     }
 
     // ==================== 系统指标采集 ====================
+    // ==================== v4.0 环境自动探测 ====================
+    // 识别方式对齐生态项目：Wine/Proton 名从运行进程 cmdline/exe 路径取（同 DroidDeck 从
+    // /proc/<pid>/environ 工具路径取名的思路）；DX API/转译层从 wine 进程 maps 的 d3d*.dll
+    // 映射判（展示口径同 FusionHUD 的 "DXVK 2.4.1" 式）；分辨率刷新率走 Display 自动读。
+    // 宿主 setGameInfo / setTargetPid 传入值优先，探测只补空缺；探不到按 ~2s 周期重试，
+    // 容器进程一起来就填上，不长期停在空值。
+
+    private static final class EnvProbe {
+        private static int sTicks = 0;
+        private static boolean sEnvDone = false;
+        private static int sMapsTries = 0;
+
+        static void tick() {
+            if (++sTicks < 4) return; // 采样 500ms × 4 ≈ 2s 一轮
+            sTicks = 0;
+            if (sEnvDone && (sPidHostSet || sTargetPid > 0)) return;
+            try { probe(); } catch (Throwable ignored) { }
+        }
+
+        private static void probe() {
+            // 自动发现的进程退出后复位重找（宿主显式指定的不动）
+            if (!sPidHostSet && sTargetPid > 0 && !new File("/proc/" + sTargetPid).exists()) {
+                sTargetPid = -1;
+                if (sMetrics != null) sMetrics.resetSamplingBaseline();
+            }
+
+            String wineLabel = null, wrapper = null, dxApi = null;
+            int bestPid = -1;
+            String[] pids = new File("/proc").list();
+            if (pids != null) {
+                for (String s : pids) {
+                    int pid;
+                    try { pid = Integer.parseInt(s); } catch (NumberFormatException e) { continue; }
+                    String cmd = readProcFile(pid, "cmdline");
+                    if (cmd.isEmpty()) continue;
+                    String low = cmd.toLowerCase(Locale.US);
+                    if (wineLabel == null && (low.contains("wine") || low.contains("proton"))) {
+                        String id = wineIdentifier(low);
+                        if (id == null) id = wineIdentifier(readExe(pid));
+                        if (id != null) wineLabel = wineDisplayName(id);
+                    }
+                    String exe = exeToken(cmd);
+                    if (exe.toLowerCase(Locale.US).endsWith(".exe") && !isExcluded(exe)) {
+                        if (pid > bestPid) bestPid = pid; // 最近启动的 .exe 更可能是游戏本体
+                    }
+                }
+            }
+            // DX API / 转译层：看游戏（或 wine）进程的模块映射，只认映射到的事实
+            int mapsPid = bestPid > 0 ? bestPid : sTargetPid;
+            if (mapsPid > 0 && (dxApi == null || wrapper == null) && sMapsTries < 60) {
+                sMapsTries++;
+                String low = readProcFileLimited(mapsPid, "maps", 2 * 1024 * 1024).toLowerCase(Locale.US);
+                if (!low.isEmpty()) {
+                    if (low.contains("d3d12core.dll") || low.contains("/d3d12.dll")) dxApi = "DX12";
+                    else if (low.contains("d3d11.dll")) dxApi = "DX11";
+                    else if (low.contains("d3d9.dll")) dxApi = "DX9";
+                    if (low.contains("vkd3d")) wrapper = "VKD3D";
+                    else if (low.contains("dxvk")) wrapper = "DXVK";
+                }
+            }
+            if (sWineVersion.isEmpty() && wineLabel != null) sWineVersion = wineLabel;
+            if (sEngine.isEmpty() && wrapper != null) sEngine = wrapper;
+            if (sDxVersion.isEmpty() && dxApi != null) sDxVersion = dxApi;
+            if (sResolution.isEmpty() && sView != null) {
+                try {
+                    DisplayMetrics dm = sView.getResources().getDisplayMetrics();
+                    float hz = sView.getDisplay() != null ? sView.getDisplay().getRefreshRate() : 60f;
+                    sResolution = dm.widthPixels + "x" + dm.heightPixels + "@" + Math.round(hz);
+                } catch (Throwable ignored) { }
+            }
+            if (!sPidHostSet && sTargetPid <= 0 && bestPid > 0) {
+                sTargetPid = bestPid;
+                if (sMetrics != null) sMetrics.resetSamplingBaseline();
+            }
+            sEnvDone = !sWineVersion.isEmpty() && !sDxVersion.isEmpty() && !sEngine.isEmpty();
+        }
+
+        /** exe/wine 路径里取 wine 包标识符：.../<id>/bin/wine → <id>；/opt/<id>/... → <id> */
+        private static String wineIdentifier(String lowPath) {
+            if (lowPath == null || lowPath.isEmpty()) return null;
+            String base = null;
+            int i = lowPath.indexOf("/bin/wine");
+            if (i > 0) base = lowPath.substring(0, i);
+            else {
+                int j = lowPath.indexOf("/opt/");
+                if (j >= 0) {
+                    int k = lowPath.indexOf(' ', j + 5);
+                    base = lowPath.substring(j + 5, k > 0 ? k : lowPath.length());
+                    int slash = base.indexOf('/');
+                    if (slash > 0) base = base.substring(0, slash);
+                }
+            }
+            if (base == null || base.isEmpty()) return null;
+            int cut = base.lastIndexOf('/');
+            String id = cut >= 0 ? base.substring(cut + 1) : base;
+            return id.isEmpty() ? null : id;
+        }
+
+        /** 标识符 → 展示名："wine-10.2" → "Wine 10.2"；"proton-9.0-4" → "Proton 9.0-4" */
+        private static String wineDisplayName(String id) {
+            String low = id.toLowerCase(Locale.US);
+            String type = low.contains("proton") ? "Proton" : "Wine";
+            String rest = id;
+            for (String pre : new String[] { "wine-", "proton-", "wine", "proton" }) {
+                if (low.startsWith(pre)) { rest = id.substring(pre.length()); break; }
+            }
+            rest = rest.replace('_', '-').trim();
+            if (rest.isEmpty() || rest.equals("-")) return type;
+            return type + " " + rest;
+        }
+
+        private static String exeToken(String cmd) {
+            String[] parts = cmd.split(" ");
+            for (int i = parts.length - 1; i >= 0; i--) {
+                if (parts[i].toLowerCase(Locale.US).endsWith(".exe")) return parts[i];
+            }
+            return "";
+        }
+
+        private static boolean isExcluded(String exe) {
+            String low = exe.toLowerCase(Locale.US);
+            for (String x : new String[] { "services.exe", "explorer.exe", "plugplay.exe", "rpcss.exe",
+                    "svchost.exe", "winedevice.exe", "taskkill.exe", "start.exe", "cmd.exe" }) {
+                if (low.endsWith("/" + x) || low.equals(x)) return true;
+            }
+            return false;
+        }
+
+        private static String readExe(int pid) {
+            try {
+                return new File("/proc/" + pid + "/exe").getCanonicalPath().toLowerCase(Locale.US);
+            } catch (Throwable e) {
+                return "";
+            }
+        }
+
+        private static String readProcFile(int pid, String name) {
+            return readProcFileLimited(pid, name, 64 * 1024);
+        }
+
+        private static String readProcFileLimited(int pid, String name, int maxBytes) {
+            java.io.FileInputStream in = null;
+            try {
+                in = new java.io.FileInputStream("/proc/" + pid + "/" + name);
+                byte[] buf = new byte[maxBytes];
+                int n = in.read(buf);
+                if (n <= 0) return "";
+                return new String(buf, 0, n, "UTF-8").replace((char) 0, ' ');
+            } catch (Throwable e) {
+                return "";
+            } finally {
+                if (in != null) try { in.close(); } catch (Throwable ignored) { }
+            }
+        }
+    }
+
     private static final class SystemMetrics {
         private final Context context;
         int coreCount = Runtime.getRuntime().availableProcessors();
