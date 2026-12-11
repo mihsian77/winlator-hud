@@ -172,7 +172,7 @@ public class MainActivity extends Activity {
         root.addView(metricRow("帧时间曲线", WinlatorHUD.SHOW_GRAPH));
         root.addView(metricRow("GPU 温度", WinlatorHUD.SHOW_GPU_TEMP));
         root.addView(metricRow("GPU 频率", WinlatorHUD.SHOW_GPU_CLOCK));
-        root.addView(metricRow("CPU 核心", WinlatorHUD.SHOW_CPU_CORES));
+        root.addView(metricRow("每核负载", WinlatorHUD.SHOW_CPU_CORES));
         root.addView(metricRow("网络", WinlatorHUD.SHOW_NETWORK));
         root.addView(metricRow("EXE 名", WinlatorHUD.SHOW_EXE_NAME));
         root.addView(metricRow("DX 版本", WinlatorHUD.SHOW_DX_VERSION));

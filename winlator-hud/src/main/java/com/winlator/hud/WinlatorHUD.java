@@ -119,8 +119,8 @@ public final class WinlatorHUD {
     public static final int SHOW_DEFAULT = SHOW_FPS | SHOW_FRAMETIME | SHOW_AVG_FPS
             | SHOW_1PC_LOW | SHOW_01PC_LOW | SHOW_GRAPH
             | SHOW_GPU_LOAD | SHOW_GPU_TEMP | SHOW_GPU_CLOCK | SHOW_VRAM
-            | SHOW_CPU_LOAD | SHOW_CPU_TEMP | SHOW_CPU_CLOCK
-            | SHOW_RAM | SHOW_BATTERY | SHOW_BAT_POWER | SHOW_BAT_TIME
+            | SHOW_CPU_LOAD | SHOW_CPU_TEMP | SHOW_CPU_CLOCK | SHOW_CPU_CORES
+            | SHOW_RAM | SHOW_BATTERY | SHOW_BAT_POWER
             | SHOW_ENGINE | SHOW_EXE_NAME | SHOW_DURATION;
 
     public static final int SHOW_DETAILED = SHOW_FPS | SHOW_FRAMETIME | SHOW_AVG_FPS
@@ -1319,6 +1319,21 @@ public final class WinlatorHUD {
             paint.clearShadowLayer();
         }
 
+        /** 值太长就截断加省略号，避免压到标签上 */
+        private String fitText(String s, float maxW, int size) {
+            if (s == null || s.isEmpty()) return "-";
+            if (textW(s, size) <= maxW) return s;
+            String cut = s;
+            while (cut.length() > 1 && textW(cut + "\u2026", size) > maxW) cut = cut.substring(0, cut.length() - 1);
+            return cut + "\u2026";
+        }
+
+        /** 帧数：上万以后缩成 12.3k，省格子 */
+        private String shortNum(long v) {
+            if (v < 10000) return String.valueOf(v);
+            return fmt1(v / 1000f) + "k";
+        }
+
         private float textW(String s, int size) {
             paint.setTypeface(Typeface.MONOSPACE);
             paint.setTextSize(size);
@@ -1450,15 +1465,16 @@ public final class WinlatorHUD {
 
             float bx = 186 * dp, bw = 102 * dp, bh = 60 * dp, gap = 6 * dp;
             drawParamBlock(canvas, bx, 6 * dp, bw, "GPU",
-                new String[] { "使用", "温度", "频率", "显存" },
+                new String[] { "使用", "温度", "频率", "GPU内存" },
                 new String[] { m.gpuLoad >= 0 ? m.gpuLoad + "%" : "-", m.gpuTemp >= 0 ? fmt1(m.gpuTemp) + "\u00b0C" : "-",
                                m.gpuClock >= 0 ? m.gpuClock + "MHz" : "-", m.vramGib >= 0 ? fmt1(m.vramGib) + "G" : "-" },
                 new int[] { SHOW_GPU_LOAD, SHOW_GPU_TEMP, SHOW_GPU_CLOCK, SHOW_VRAM }, C_GPU);
             drawParamBlock(canvas, bx + bw + gap, 6 * dp, bw, "CPU",
-                new String[] { "使用", "温度", "频率", "核心" },
-                new String[] { m.cpuLoad >= 0 ? m.cpuLoad + "%" : "-", m.cpuTemp >= 0 ? fmt1(m.cpuTemp) + "\u00b0C" : "-",
-                               m.cpuClock >= 0 ? (m.cpuClock / 1000f) + "GHz" : "-", m.coreCount + "\u6838" },
-                new int[] { SHOW_CPU_LOAD, SHOW_CPU_TEMP, SHOW_CPU_CLOCK, SHOW_CPU_CORES }, C_CPU);
+                new String[] { "进程", "系统", "温度", "频率" },
+                new String[] { m.cpuLoad >= 0 ? m.cpuLoad + "%" : "-", m.sysCpuLoad >= 0 ? m.sysCpuLoad + "%" : "-",
+                               m.cpuTemp >= 0 ? fmt1(m.cpuTemp) + "\u00b0C" : "-",
+                               m.cpuClock >= 0 ? (m.cpuClock / 1000f) + "GHz" : "-" },
+                new int[] { SHOW_CPU_LOAD, SHOW_CPU_LOAD, SHOW_CPU_TEMP, SHOW_CPU_CLOCK }, C_CPU);
             drawParamBlock(canvas, bx, 6 * dp + bh, bw, "\u5185\u5b58",
                 new String[] { "RAM", "\u5360\u7528", "\u53ef\u7528", "Swap" },
                 new String[] { fmt1(m.ramGib) + "G", m.ramPercent + "%",
@@ -1470,17 +1486,20 @@ public final class WinlatorHUD {
                 new String[] { m.batPercent + "%", m.batTemp >= 0 ? fmt1(m.batTemp) + "\u00b0C" : "-",
                                m.batPower >= 0 ? fmt1(m.batPower) + "W" : "-", m.batTimeMin >= 0 ? fmtTime((int) m.batTimeMin) : "-" },
                 new int[] { SHOW_BATTERY, SHOW_BATTERY, SHOW_BAT_POWER, SHOW_BAT_TIME }, C_BAT);
-            drawParamBlock(canvas, bx, 6 * dp + bh * 2, bw, "\u7f51\u7edc\u00b7\u78c1\u76d8",
-                new String[] { "\u4e0b\u884c", "\u4e0a\u884c", "\u78c1\u76d8\u8bfb", "\u78c1\u76d8\u5199" },
-                new String[] { m.netValid ? fmt1(m.netDownKB) + "K/s" : "-", m.netValid ? fmt1(m.netUpKB) + "K/s" : "-",
-                               m.diskReadKBs >= 0 ? fmt1(m.diskReadKBs / 1024f) + "M/s" : "-",
-                               m.diskWriteKBs >= 0 ? fmt1(m.diskWriteKBs / 1024f) + "M/s" : "-" },
-                new int[] { SHOW_NETWORK, SHOW_NETWORK, 0, 0 }, C_DIM);
+            float bh2 = 74 * dp;
+            drawParamBlock(canvas, bx, 6 * dp + bh * 2, bw, "\u8fd0\u884c",
+                new String[] { "\u8fdb\u7a0b\u5185\u5b58", "\u5e27\u6570", "\u6e29\u63a7", "\u65f6\u957f" },
+                new String[] { m.procMemMb >= 0 ? (int) m.procMemMb + "M" : "-", shortNum(t.frames),
+                               m.thermalStatus == 0 ? "\u6b63\u5e38" : "\u8282\u6d41" + m.thermalStatus,
+                               fmtDuration(t.elapsedSec) },
+                new int[] { SHOW_RAM, 0, 0, SHOW_DURATION }, C_DIM);
             drawParamBlock(canvas, bx + bw + gap, 6 * dp + bh * 2, bw, "\u5bb9\u5668\u73af\u5883",
-                new String[] { "\u673a\u578b", "\u6e32\u67d3", "Wine", "\u5206\u8fa8\u7387" },
-                new String[] { deviceShort(), sDxVersion.isEmpty() ? "-" : sDxVersion, sWineVersion.isEmpty() ? "-" : sWineVersion,
+                new String[] { "\u673a\u578b", "GPU", "\u6e32\u67d3", "Wine", "\u5206\u8fa8\u7387" },
+                new String[] { deviceShort(), fitText(m.gpuName, bw - 14 * dp, smallTextSize),
+                               sDxVersion.isEmpty() ? "-" : sDxVersion, sWineVersion.isEmpty() ? "-" : sWineVersion,
                                sResolution.isEmpty() ? "-" : sResolution },
-                new int[] { 0, SHOW_DX_VERSION, SHOW_WINE_VERSION, SHOW_RESOLUTION }, C_DIM);
+                new int[] { 0, 0, SHOW_DX_VERSION, SHOW_WINE_VERSION, SHOW_RESOLUTION }, C_DIM);
+            // 掌机形态不放网络/磁盘：这形态是给录屏用的，这两项在抽屉和画布里看
         }
 
 
@@ -1530,15 +1549,16 @@ public final class WinlatorHUD {
             }
             any = has(SHOW_CPU_LOAD) || has(SHOW_CPU_TEMP) || has(SHOW_CPU_CLOCK) || has(SHOW_CPU_CORES);
             if (any) {
-                y = drawerTitle(canvas, x, y, w, "CPU\uff08\u8fdb\u7a0b\u53e3\u5f84\uff09", titleH);
+                y = drawerTitle(canvas, x, y, w, "CPU", titleH);
                 if (has(SHOW_CPU_LOAD)) {
-                    y = drawerRow(canvas, x, y, w, "\u4f7f\u7528\u7387", m.cpuLoad >= 0 ? m.cpuLoad + "%" : "-", C_CPU, rowH);
+                    y = drawerRow(canvas, x, y, w, "\u8fdb\u7a0b", m.cpuLoad >= 0 ? m.cpuLoad + "%" : "-", C_CPU, rowH);
                     y = drawerBar(canvas, x, y, w, m.cpuLoad >= 0 ? m.cpuLoad / 100f : -1, C_CPU);
+                    y = drawerRow(canvas, x, y, w, "\u6574\u673a", m.sysCpuLoad >= 0 ? m.sysCpuLoad + "%" : "-", C_CPU, rowH);
                 }
                 v = new StringBuilder(24);
                 if (has(SHOW_CPU_TEMP)) v.append(m.cpuTemp >= 0 ? fmt1(m.cpuTemp) + "\u00b0C" : "-");
                 if (has(SHOW_CPU_CLOCK)) { if (v.length() > 0) v.append(" · "); v.append(m.cpuClock >= 0 ? (m.cpuClock / 1000f) + "GHz" : "-"); }
-                if (has(SHOW_CPU_CORES)) { if (v.length() > 0) v.append(" · "); v.append(m.coreCount + "\u6838"); }
+                // 核心数固定不变，不占行；每核负载在画布的 CORES 卡里看
                 if (v.length() > 0) y = drawerRow(canvas, x, y, w, "CPU\u7ec6\u8282", v.toString(), C_CPU, rowH);
             }
             any = has(SHOW_RAM) || has(SHOW_SWAP);
@@ -1561,27 +1581,34 @@ public final class WinlatorHUD {
                 if (has(SHOW_BAT_TIME) && m.batTimeMin >= 0) { if (v.length() > 0) v.append(" · "); v.append(fmtTime((int) m.batTimeMin)); }
                 if (v.length() > 0) y = drawerRow(canvas, x, y, w, "\u529f\u8017 / \u5269\u4f59\u65f6\u95f4", v.toString(), C_BAT, rowH);
             }
-            // 磁盘 I/O 无独立开关（进程拿不到时显示 -），标题组常显
-            y = drawerTitle(canvas, x, y, w, "\u7f51\u7edc \u00b7 \u78c1\u76d8 I/O", titleH);
-            if (has(SHOW_NETWORK)) {
-                y = drawerRow(canvas, x, y, w, "\u4e0b\u884c / \u4e0a\u884c",
-                    m.netValid ? fmt1(m.netDownKB) + " · " + fmt1(m.netUpKB) + "KB/s" : "-", C_DIM, rowH);
+            // 网络/磁盘：单机游戏基本不看，勾了开关或真有读数才占行
+            boolean showNet = has(SHOW_NETWORK) && m.netValid;
+            boolean showDisk = m.diskReadKBs >= 0 || m.diskWriteKBs >= 0;
+            if (showNet || showDisk) {
+                y = drawerTitle(canvas, x, y, w, "\u7f51\u7edc \u00b7 \u78c1\u76d8 I/O", titleH);
+                if (showNet) {
+                    y = drawerRow(canvas, x, y, w, "\u4e0b\u884c / \u4e0a\u884c",
+                        fmt1(m.netDownKB) + " · " + fmt1(m.netUpKB) + "KB/s", C_DIM, rowH);
+                }
+                if (showDisk) {
+                    y = drawerRow(canvas, x, y, w, "\u78c1\u76d8\u8bfb / \u5199",
+                        (m.diskReadKBs >= 0 ? fmt1(m.diskReadKBs / 1024f) + "MB/s" : "-") + " · "
+                        + (m.diskWriteKBs >= 0 ? fmt1(m.diskWriteKBs / 1024f) + "MB/s" : "-"), C_DIM, rowH);
+                }
             }
-            y = drawerRow(canvas, x, y, w, "\u78c1\u76d8\u8bfb / \u5199",
-                (m.diskReadKBs >= 0 ? fmt1(m.diskReadKBs / 1024f) + "MB/s" : "-") + " · "
-                + (m.diskWriteKBs >= 0 ? fmt1(m.diskWriteKBs / 1024f) + "MB/s" : "-"), C_DIM, rowH);
             // 温控无独立开关常显；会话时长跟 SHOW_DURATION
             y = drawerTitle(canvas, x, y, w, "\u7cfb\u7edf\u72b6\u6001", titleH);
             v = new StringBuilder(16);
             v.append(m.thermalStatus == 0 ? "\u6b63\u5e38" : "\u8282\u6d41" + m.thermalStatus);
             if (has(SHOW_DURATION)) v.append(" · ").append(fmtDuration(t.elapsedSec));
             y = drawerRow(canvas, x, y, w, "\u6e29\u63a7 / \u4f1a\u8bdd", v.toString(), C_DIM, rowH);
-            if (has(SHOW_EXE_NAME)) {
-                y = drawerRow(canvas, x, y, w, "EXE", m.exeName.isEmpty() ? "-" : m.exeName, C_DIM, rowH);
+            if (has(SHOW_EXE_NAME) && !m.exeName.isEmpty()) {
+                y = drawerRow(canvas, x, y, w, "EXE", m.exeName, C_DIM, rowH);
             }
             // 机型自动识别（Build）常显；其余按开关
             y = drawerTitle(canvas, x, y, w, "\u5bb9\u5668\u73af\u5883", titleH);
             y = drawerRow(canvas, x, y, w, "\u673a\u578b", deviceLabel(), C_DIM, rowH);
+            y = drawerRow(canvas, x, y, w, "GPU", fitText(m.gpuName, w - 46 * dp, smallTextSize), C_DIM, rowH);
                 if (has(SHOW_DX_VERSION) || has(SHOW_ENGINE)) {
                     v = new StringBuilder(16);
                     if (has(SHOW_DX_VERSION)) v.append(sDxVersion.isEmpty() ? "-" : sDxVersion);
@@ -1633,7 +1660,7 @@ public final class WinlatorHUD {
                 case 3: return has(SHOW_RAM) || has(SHOW_SWAP);
                 case 4: return has(SHOW_GRAPH) || has(SHOW_FRAMETIME);
                 case 5: return has(SHOW_BATTERY) || has(SHOW_BAT_POWER) || has(SHOW_BAT_TIME);
-                case 6: return true;  // 磁盘 I/O 无独立开关，NET·DISK 卡常显
+                case 6: return has(SHOW_CPU_CORES);  // 每核负载：勾了才有这张卡
                 case 7: return true;  // \u673a\u578b\u5e38\u663e\uff0cENV \u5361\u4e0d\u6298\u53e0
             }
             return false;
@@ -1726,7 +1753,8 @@ public final class WinlatorHUD {
                         }
                         if (v.length() > 0) { ry += 16 * dp; formLabel(canvas, v.toString(), tx, ry, smallTextSize); }
                         v = new StringBuilder(16);
-                        if (has(extraFlag)) v.append(gpu ? ("\u663e\u5b58 " + (m.vramGib >= 0 ? fmt1(m.vramGib) + "G" : "-")) : (m.coreCount + "\u6838 \u00b7 \u8fdb\u7a0b\u53e3\u5f84"));
+                        if (has(extraFlag)) v.append(gpu ? ("GPU\u5185\u5b58 " + (m.vramGib >= 0 ? fmt1(m.vramGib) + "G" : "-"))
+                                : ("\u6574\u673a " + (m.sysCpuLoad >= 0 ? m.sysCpuLoad + "%" : "-")));
                         if (v.length() > 0) { ry += 14 * dp; formLabel(canvas, v.toString(), tx, ry, smallTextSize); }
                         break;
                     }
@@ -1752,6 +1780,8 @@ public final class WinlatorHUD {
                     }
                     case 4: { // 帧时间直方图
                         formLabel(canvas, "FRAMETIME", tx, ty, smallTextSize);
+                        String mm = "min " + fmt1(t.minFrameMs) + " · max " + fmt1(t.maxFrameMs) + "ms";
+                        formLabel(canvas, mm, tx + cw - 16 * dp - textW(mm, smallTextSize - 1), ty, smallTextSize - 1);
                         drawHistogram(canvas, tx, ty + 12 * dp, cw - 16 * dp, 52 * dp, t);
                         break;
                     }
@@ -1780,23 +1810,19 @@ public final class WinlatorHUD {
                         formLabel(canvas, "\u6e29\u63a7 " + (m.thermalStatus == 0 ? "\u6b63\u5e38" : "\u8282\u6d41" + m.thermalStatus), tx, ry, smallTextSize);
                         break;
                     }
-                    case 6: { // 网络·磁盘
-                        formLabel(canvas, "NET · DISK", tx, ty, smallTextSize);
-                        ry = ty;
-                        if (has(SHOW_NETWORK)) {
-                            ry += 18 * dp;
-                            formLabel(canvas, "\u4e0b\u884c", tx, ry, smallTextSize);
-                            formText(canvas, m.netValid ? fmt1(m.netDownKB) + "K/s" : "-", tx + cw - 16 * dp - textW("000.0K/s", smallTextSize), ry, smallTextSize, C_DIM);
-                            ry += 15 * dp;
-                            formLabel(canvas, "\u4e0a\u884c", tx, ry, smallTextSize);
-                            formText(canvas, m.netValid ? fmt1(m.netUpKB) + "K/s" : "-", tx + cw - 16 * dp - textW("000.0K/s", smallTextSize), ry, smallTextSize, C_DIM);
+                    case 6: { // 每核负载
+                        formLabel(canvas, "CORES", tx, ty, smallTextSize);
+                        ry = ty + 18 * dp;
+                        float cellW = (cw - 16 * dp) / 4f;
+                        for (int ci = 0; ci < m.coreLoad.length && ci < 8; ci++) {
+                            float px = tx + (ci % 4) * cellW;
+                            float py = ry + (ci / 4) * 24 * dp;
+                            formLabel(canvas, "C" + ci, px, py, smallTextSize);
+                            formText(canvas, m.coreLoad[ci] + "%", px, py + 12 * dp, smallTextSize, C_CPU);
                         }
-                        ry += 15 * dp;
-                        formLabel(canvas, "\u78c1\u76d8\u8bfb", tx, ry, smallTextSize);
-                        formText(canvas, m.diskReadKBs >= 0 ? fmt1(m.diskReadKBs / 1024f) + "M/s" : "-", tx + cw - 16 * dp - textW("00.0M/s", smallTextSize), ry, smallTextSize, C_DIM);
-                        ry += 15 * dp;
-                        formLabel(canvas, "\u78c1\u76d8\u5199", tx, ry, smallTextSize);
-                        formText(canvas, m.diskWriteKBs >= 0 ? fmt1(m.diskWriteKBs / 1024f) + "M/s" : "-", tx + cw - 16 * dp - textW("00.0M/s", smallTextSize), ry, smallTextSize, C_DIM);
+                        if (m.coreLoad.length > 8) {
+                            formLabel(canvas, "+" + (m.coreLoad.length - 8), tx + cw - 26 * dp, ty, smallTextSize);
+                        }
                         break;
                     }
                     case 7: { // 环境·会话
@@ -1824,10 +1850,10 @@ public final class WinlatorHUD {
                         formLabel(canvas, "\u673a\u578b", tx, ry, smallTextSize);
                         String sd = deviceShort();
                         formText(canvas, sd, tx + cw - 16 * dp - textW(sd, smallTextSize), ry, smallTextSize, C_DIM);
-                        if (has(SHOW_EXE_NAME) && !m.exeName.isEmpty()) {
-                            ry += 15 * dp;
-                            formLabel(canvas, m.exeName, tx, ry, smallTextSize);
-                        }
+                        ry += 15 * dp;
+                        formLabel(canvas, "GPU", tx, ry, smallTextSize);
+                        String gn = fitText(m.gpuName, cw - 46 * dp, smallTextSize);
+                        formText(canvas, gn, tx + cw - 16 * dp - textW(gn, smallTextSize), ry, smallTextSize, C_DIM);
                         break;
                     }
                 }
@@ -2341,7 +2367,9 @@ public final class WinlatorHUD {
         double low1 = 0;
         double low01 = 0;
         double frameTime = 0;
+        double minFrameMs = 0, maxFrameMs = 0;
         long elapsedSec = 0;
+        long frames = 0;
         private SystemMetrics metrics;
 
         // v3.6: 帧时间直方图（10 bin，0-50ms，每 bin 5ms）
@@ -2377,10 +2405,13 @@ public final class WinlatorHUD {
         }
 
         synchronized void recordFrame() {
+            frames++;
             long now = System.nanoTime();
             if (lastFrameNs > 0) {
                 double dtMs = (now - lastFrameNs) / 1_000_000.0;
                 if (dtMs > 0 && dtMs < 1000) {
+                    if (minFrameMs <= 0 || dtMs < minFrameMs) minFrameMs = dtMs;
+                    if (dtMs > maxFrameMs) maxFrameMs = dtMs;
                     frameTimes[ftIdx] = dtMs;
                     ftIdx = (ftIdx + 1) % WINDOW;
                     if (ftCount < WINDOW) ftCount++;
@@ -2586,7 +2617,15 @@ public final class WinlatorHUD {
 
         int gpuLoad = -1, gpuTemp = -1, gpuClock = -1;
         float vramGib = -1;
+        String gpuName = "";
         int cpuLoad = -1, cpuTemp = -1, cpuClock = -1;
+        int sysCpuLoad = -1;
+        int[] coreLoad = new int[coreCount];
+        float procMemMb = -1;
+        boolean charging = false;
+        private long prevSysTotal = -1, prevSysIdle = -1;
+        private long[] prevCoreTotal = new long[coreCount];
+        private long[] prevCoreIdle = new long[coreCount];
         float ramGib = 0, ramPercent = 0, swapGib = -1, ramTotalGib = 0;
         int batPercent = 0, batTemp = -1;
         float batPower = -1, batTimeMin = -1;
@@ -3097,6 +3136,7 @@ public final class WinlatorHUD {
         }
 
         private void readGpu() {
+            if (gpuName.isEmpty()) gpuName = MetricSources.gpuModel();
             gpuLoad = readGpuLoad();
             gpuClock = readGpuClock();
             gpuTemp = MetricSources.readGpuTemp();
@@ -3184,9 +3224,72 @@ public final class WinlatorHUD {
 
         private void readCpu() {
             readCpuLoad();
+            readSystemCpu();
+            readProcMem();
             readCpuClocks();
             // v3.2: 温度优先级排序
             cpuTemp = MetricSources.readCpuTemp();
+        }
+
+        /** 整机 CPU 负载 + 每核负载：/proc/stat 差分；进程口径读不到时也能给出可用值 */
+        private void readSystemCpu() {
+            BufferedReader r = null;
+            try {
+                r = new BufferedReader(new FileReader("/proc/stat"));
+                String line;
+                while ((line = r.readLine()) != null) {
+                    if (!line.startsWith("cpu")) break;
+                    String[] p = line.trim().split("\\s+");
+                    if (p.length < 5) continue;
+                    long total = 0, idle = 0;
+                    try {
+                        for (int k = 1; k < p.length; k++) {
+                            long v = Long.parseLong(p[k]);
+                            total += v;
+                            if (k == 4 || k == 5) idle += v; // idle + iowait
+                        }
+                    } catch (NumberFormatException e) { continue; }
+                    if (p[0].equals("cpu")) {
+                        if (prevSysTotal >= 0 && total > prevSysTotal) {
+                            long dt = total - prevSysTotal, di = idle - prevSysIdle;
+                            sysCpuLoad = (int) Math.max(0, Math.min(100, (dt - di) * 100 / dt));
+                        }
+                        prevSysTotal = total;
+                        prevSysIdle = idle;
+                    } else if (p[0].length() > 3) {
+                        int idx;
+                        try { idx = Integer.parseInt(p[0].substring(3)); } catch (NumberFormatException e) { continue; }
+                        if (idx < 0 || idx >= coreLoad.length) continue;
+                        if (prevCoreTotal[idx] > 0 && total > prevCoreTotal[idx]) {
+                            long dt = total - prevCoreTotal[idx], di = idle - prevCoreIdle[idx];
+                            coreLoad[idx] = (int) Math.max(0, Math.min(100, (dt - di) * 100 / dt));
+                        }
+                        prevCoreTotal[idx] = total;
+                        prevCoreIdle[idx] = idle;
+                    }
+                }
+            } catch (Exception e) {
+                /* /proc/stat 被限制时留空，不编造 */
+            } finally {
+                if (r != null) try { r.close(); } catch (Exception ignored) { }
+            }
+        }
+
+        /** 目标进程常驻内存（statm 的 resident 页数），没有目标 pid 就不显示 */
+        private void readProcMem() {
+            if (sTargetPid <= 0) { procMemMb = -1; return; }
+            try {
+                String s = readFirstLine("/proc/" + sTargetPid + "/statm");
+                if (s == null) { procMemMb = -1; return; }
+                String[] p = s.trim().split("\\s+");
+                if (p.length < 2) { procMemMb = -1; return; }
+                long pages = Long.parseLong(p[1]);
+                int pageSize = 4096;
+                try { pageSize = (int) android.system.Os.sysconf(android.system.OsConstants._SC_PAGESIZE); } catch (Throwable ignored) { }
+                procMemMb = pages * pageSize / 1048576f;
+            } catch (Exception e) {
+                procMemMb = -1;
+            }
         }
 
         // v4.0: CPU 负载改进程口径——/proc/<pid>/stat 的 utime+stime 对墙钟差值，
@@ -3367,7 +3470,7 @@ public final class WinlatorHUD {
                     if (batTemp > 100) batTemp = batTemp / 10;
                     int voltage = battery.getIntExtra(BatteryManager.EXTRA_VOLTAGE, -1);
                     int status = battery.getIntExtra(BatteryManager.EXTRA_STATUS, -1);
-                    boolean charging = status == BatteryManager.BATTERY_STATUS_CHARGING
+                    charging = status == BatteryManager.BATTERY_STATUS_CHARGING
                             || status == BatteryManager.BATTERY_STATUS_FULL;
                     batPower = readBatteryPowerW(voltage);
                     // 剩余时间要有真实容量才算；拿不到容量就留空，不拿电量刻度当容量编一个数
