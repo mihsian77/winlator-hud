@@ -1818,7 +1818,7 @@ public final class WinlatorHUD {
                             float px = tx + (ci % 4) * cellW;
                             float py = ry + (ci / 4) * 24 * dp;
                             formLabel(canvas, "C" + ci, px, py, smallTextSize);
-                            formText(canvas, m.coreLoad[ci] + "%", px, py + 12 * dp, smallTextSize, C_CPU);
+                            formText(canvas, m.coreLoadValid ? m.coreLoad[ci] + "%" : "-", px, py + 12 * dp, smallTextSize, C_CPU);
                         }
                         if (m.coreLoad.length > 8) {
                             formLabel(canvas, "+" + (m.coreLoad.length - 8), tx + cw - 26 * dp, ty, smallTextSize);
@@ -2621,6 +2621,7 @@ public final class WinlatorHUD {
         int cpuLoad = -1, cpuTemp = -1, cpuClock = -1;
         int sysCpuLoad = -1;
         int[] coreLoad = new int[coreCount];
+        boolean coreLoadValid = false;
         float procMemMb = -1;
         boolean charging = false;
         private long prevSysTotal = -1, prevSysIdle = -1;
@@ -3250,6 +3251,7 @@ public final class WinlatorHUD {
                         }
                     } catch (NumberFormatException e) { continue; }
                     if (p[0].equals("cpu")) {
+                        coreLoadValid = true;
                         if (prevSysTotal >= 0 && total > prevSysTotal) {
                             long dt = total - prevSysTotal, di = idle - prevSysIdle;
                             sysCpuLoad = (int) Math.max(0, Math.min(100, (dt - di) * 100 / dt));
