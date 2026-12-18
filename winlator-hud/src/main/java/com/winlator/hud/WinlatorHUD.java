@@ -1305,7 +1305,7 @@ public final class WinlatorHUD {
                 if (m.sysCpuLoad >= 0) a.add(new Atom(0, G_CPU, L("CPU"), m.sysCpuLoad + "%", C_CPU, textSize, SHOW_CPU_LOAD));
                 else if (m.cpuLoad >= 0) a.add(new Atom(0, G_CPU, L("PROC"), m.cpuLoad + "%", C_CPU, textSize, SHOW_CPU_LOAD));
                 a.add(new Atom(0, G_MEM, L("RAM"), m.ramPercent + "%", C_RAM, textSize, SHOW_RAM));
-                if (!batRateText(m).isEmpty()) a.add(new Atom(0, G_POWER, L("耗电"), batRateText(m), C_BAT, textSize, SHOW_BAT_POWER));
+                if (!batPowerText(m).isEmpty()) a.add(new Atom(0, G_POWER, L(m.charging ? "充电" : "耗电"), batPowerText(m), C_BAT, textSize, SHOW_BAT_POWER));
                 if (m.cpuTemp >= 0) a.add(new Atom(0, G_CPU, L("处理器"), fmtTemp(m.cpuTemp), C_CPU, textSize, SHOW_CPU_TEMP));
                 if (m.batTemp >= 0) a.add(new Atom(0, G_POWER, L("电池"), fmtTemp(m.batTemp), C_BAT, textSize, SHOW_BATTERY));
             } else if (density == DENSITY_NORMAL) {
@@ -2093,12 +2093,10 @@ private final int[] cardSlot = new int[8];   // 触摸代码仍引用；新详�
             return total > 0 ? fmt1(used) + " / " + fmt1(total) + "G" : fmt1(used) + "G";
         }
 
-        /** 放电速率：只报「还能撑多久」这类有用信息；充电速率受充电 IC 分段影响、满电恒为 0，不显示 */
-        private String batRateText(SystemMetrics m) {
-            if (m.charging) return "";
-            float v = m.batRatePctH;
-            if (v < 0.2f) return "";
-            return fmt1(v) + "%/h";
+        /** 功耗：只报瓦数。电量变化的 %/h 要看电池容量才换算得回来，和充电器标的 W 对不上，不上屏 */
+        private String batPowerText(SystemMetrics m) {
+            if (m.batPower < 0) return "";
+            return fmt1(m.batPower) + "W";
         }
 
         /** 时钟口径说明：整机口径才有 CPU 负载，读不到 /proc/stat 时只能给进程占用 */
@@ -2503,8 +2501,8 @@ private final int[] cardSlot = new int[8];   // 触摸代码仍引用；新详�
             }
 
             // POWER：电量、充放电速率（来自电量实际变化）、续航；节流只在真的触发时显示
-            String br = batRateText(m);
-            boolean powerAny = has(SHOW_BATTERY) || !br.isEmpty()
+            String bp = batPowerText(m);
+            boolean powerAny = has(SHOW_BATTERY) || !bp.isEmpty()
                     || (has(SHOW_BAT_TIME) && m.batTimeMin >= 0) || m.thermalStatus != 0;
             if (powerAny) {
                 y = railHead(c, d, x0, xr, y, pf, "POWER", "", !first);
@@ -2516,9 +2514,9 @@ private final int[] cardSlot = new int[8];   // 触摸代码仍引用；新详�
                     }
                     y += 15 * dp * pf;
                 }
-                if (!br.isEmpty()) {
-                    // 速率由电量随时间的变化算出；窗口不够时整行不出现，不填 0 也不猜
-                    if (d) railRow(c, x0, xr, y, m.charging ? "充电" : "耗电", br, ink());
+                if (!bp.isEmpty()) {
+                    // 读不到就整行不出现，不填 0 也不猜
+                    if (d) railRow(c, x0, xr, y, m.charging ? "充电" : "耗电", bp, ink());
                     y += 15 * dp * pf;
                 }
                 if (has(SHOW_BAT_TIME) && m.batTimeMin >= 0) {
@@ -2786,7 +2784,7 @@ private final int[] cardSlot = new int[8];   // 触摸代码仍引用；新详�
                     // POWER：电池 / 充电 / 节流状态
                     caption(canvas, "POWER", ix, titleY);
                     boolean batOn = has(SHOW_BATTERY);
-                    String br = batRateText(m);
+                    String bp = batPowerText(m);
                     // 胶囊只在有结论时出现：节流 > 低电 > 充电；「放电」是常态，不占位
                     if (m.thermalStatus > 0) pill(canvas, ir, y + 7 * dp, "节流", thermalColor(m));
                     else if (batOn && m.batPercent <= 15) pill(canvas, ir, y + 7 * dp, "低电", K_BAD);
@@ -2798,7 +2796,7 @@ private final int[] cardSlot = new int[8];   // 触摸代码仍引用；新详�
                         // 温度与充放电速率并一行，把第二行留给续航
                         StringBuilder bv = new StringBuilder(16);
                         if (m.batTemp >= 0) bv.append(fmtTemp(m.batTemp));
-                        if (!br.isEmpty()) { if (bv.length() > 0) bv.append(" \u00B7 "); bv.append(br); }
+                        if (!bp.isEmpty()) { if (bv.length() > 0) bv.append(" \u00B7 "); bv.append(bp); }
                         if (bv.length() > 0) { subRow(canvas, ix, ir, ry, "", bv.toString(), ink()); ry += 16 * dp; }
                     }
                     if (m.thermalStatus > 0) {
@@ -2927,9 +2925,9 @@ private final int[] cardSlot = new int[8];   // 触摸代码仍引用；新详�
             if (has(SHOW_BATTERY)) {
                 ribSL[n] = "电量"; ribSV[n] = m.batPercent + "%" + (m.batTemp >= 0 ? " " + fmtTemp(m.batTemp) : ""); ribSC[n++] = m.batPercent <= 15 ? K_BAD : ink();
             }
-            String br = batRateText(m);
-            if (!br.isEmpty()) {
-                ribSL[n] = m.charging ? "充电" : "耗电"; ribSV[n] = br; ribSC[n++] = ink();
+            String bp = batPowerText(m);
+            if (!bp.isEmpty()) {
+                ribSL[n] = m.charging ? "充电" : "耗电"; ribSV[n] = bp; ribSC[n++] = ink();
             }
             if (has(SHOW_BAT_TIME) && m.batTimeMin >= 0) {
                 ribSL[n] = "续航"; ribSV[n] = fmtTime((int) m.batTimeMin); ribSC[n++] = ink();
@@ -3224,7 +3222,7 @@ private final int[] cardSlot = new int[8];   // 触摸代码仍引用；新详�
                 y = drawVRow(canvas, y, L("BAT"),
                         m.batPercent + "% " +
                         (m.batTemp >= 0 ? fmtTemp(m.batTemp) : "-") +
-                        (batRateText(m).isEmpty() ? "" : " " + batRateText(m)) +
+                        (batPowerText(m).isEmpty() ? "" : " " + batPowerText(m)) +
                         (has(SHOW_BAT_TIME) && m.batTimeMin >= 0 ? " " + fmtTime((int)m.batTimeMin) : ""), C_BAT);
                 if (has(SHOW_NETWORK) && m.netValid) {
                     y = drawVRow(canvas, y, L("NET"), fmt1(m.netDownKB) + "↓ " + fmt1(m.netUpKB) + "↑", C_DIM, smallTextSize);
@@ -3299,7 +3297,7 @@ private final int[] cardSlot = new int[8];   // 触摸代码仍引用；新详�
                 y = drawVRow(canvas, y, L("BAT"),
                         m.batPercent + "% " +
                         (m.batTemp >= 0 ? fmtTemp(m.batTemp) : "-") +
-                        (batRateText(m).isEmpty() ? "" : " " + batRateText(m)) +
+                        (batPowerText(m).isEmpty() ? "" : " " + batPowerText(m)) +
                         (m.batTimeMin >= 0 ? " " + fmtTime((int)m.batTimeMin) : ""), C_BAT);
                 if (m.netValid) y = drawVRow(canvas, y, L("NET"), fmt1(m.netDownKB) + "↓ " + fmt1(m.netUpKB) + "↑", C_DIM, smallTextSize);
                 // v3.6: 热节流状态（>0 时红色显示）
