@@ -130,14 +130,14 @@ public final class WinlatorHUD {
             | SHOW_1PC_LOW | SHOW_01PC_LOW | SHOW_GRAPH
             | SHOW_GPU_LOAD | SHOW_GPU_TEMP | SHOW_GPU_CLOCK | SHOW_VRAM
             | SHOW_CPU_LOAD | SHOW_CPU_TEMP | SHOW_CPU_CLOCK | SHOW_CPU_CORES
-            | SHOW_RAM | SHOW_BATTERY | SHOW_BAT_POWER
+            | SHOW_RAM | SHOW_BATTERY | SHOW_BAT_TIME
             | SHOW_ENGINE;
 
     public static final int SHOW_DETAILED = SHOW_FPS | SHOW_FRAMETIME | SHOW_AVG_FPS
             | SHOW_1PC_LOW | SHOW_01PC_LOW | SHOW_GRAPH
             | SHOW_GPU_LOAD | SHOW_GPU_TEMP | SHOW_GPU_CLOCK | SHOW_VRAM
             | SHOW_CPU_LOAD | SHOW_CPU_TEMP | SHOW_CPU_CLOCK | SHOW_CPU_CORES
-            | SHOW_RAM | SHOW_SWAP | SHOW_BATTERY | SHOW_BAT_POWER | SHOW_BAT_TIME
+            | SHOW_RAM | SHOW_SWAP | SHOW_BATTERY | SHOW_BAT_TIME
             | SHOW_NETWORK | SHOW_ENGINE | SHOW_RESOLUTION | SHOW_WINE_VERSION
             | SHOW_DURATION | SHOW_REFRESH_RATE | SHOW_EXE_NAME;
 
@@ -888,7 +888,7 @@ public final class WinlatorHUD {
                     mask = SHOW_FRAMETIME | SHOW_FPS | SHOW_AVG_FPS | SHOW_1PC_LOW | SHOW_01PC_LOW | SHOW_GRAPH
                          | SHOW_GPU_LOAD | SHOW_GPU_TEMP | SHOW_GPU_CLOCK | SHOW_VRAM
                          | SHOW_CPU_LOAD | SHOW_CPU_TEMP | SHOW_CPU_CLOCK | SHOW_CPU_CORES
-                         | SHOW_RAM | SHOW_SWAP | SHOW_BATTERY | SHOW_BAT_POWER | SHOW_BAT_TIME
+                         | SHOW_RAM | SHOW_BATTERY | SHOW_BAT_TIME
                          | SHOW_ENGINE | SHOW_DX_VERSION | SHOW_WINE_VERSION
                          | SHOW_RESOLUTION | SHOW_REFRESH_RATE;
                     break;
@@ -896,16 +896,16 @@ public final class WinlatorHUD {
                     mask = SHOW_FRAMETIME | SHOW_FPS | SHOW_AVG_FPS | SHOW_1PC_LOW | SHOW_01PC_LOW | SHOW_GRAPH
                          | SHOW_GPU_LOAD | SHOW_GPU_TEMP | SHOW_GPU_CLOCK | SHOW_VRAM
                          | SHOW_CPU_LOAD | SHOW_CPU_TEMP | SHOW_CPU_CLOCK | SHOW_CPU_CORES
-                         | SHOW_RAM | SHOW_SWAP | SHOW_BATTERY | SHOW_BAT_POWER | SHOW_BAT_TIME
+                         | SHOW_RAM | SHOW_BATTERY | SHOW_BAT_TIME
                          | SHOW_ENGINE | SHOW_DX_VERSION | SHOW_WINE_VERSION
                          | SHOW_RESOLUTION | SHOW_REFRESH_RATE;
                     break;
-                case FORM_RIBBON: // 遥测带：状态信号条（折叠只留核心值，展开补次一级）
+                case FORM_RIBBON: // 遥测带：状态信号条（折叠只留核心值，展开补次一级；刷新率不进这条，避免死开关）
                     mask = SHOW_FRAMETIME | SHOW_FPS | SHOW_GRAPH | SHOW_CPU_LOAD | SHOW_GPU_TEMP
                          | SHOW_1PC_LOW | SHOW_01PC_LOW | SHOW_AVG_FPS | SHOW_CPU_TEMP
-                         | SHOW_BATTERY | SHOW_BAT_POWER | SHOW_RAM | SHOW_VRAM | SHOW_GPU_LOAD | SHOW_GPU_CLOCK
+                         | SHOW_BATTERY | SHOW_BAT_TIME | SHOW_RAM | SHOW_VRAM | SHOW_GPU_LOAD | SHOW_GPU_CLOCK
                          | SHOW_ENGINE | SHOW_DX_VERSION | SHOW_WINE_VERSION
-                         | SHOW_RESOLUTION | SHOW_REFRESH_RATE;
+                         | SHOW_RESOLUTION;
                     break;
                 case FORM_HANDHELD: // 掌机仪表：只保留一眼要看的 6 个值
                 default:
@@ -1259,7 +1259,12 @@ public final class WinlatorHUD {
 
         /** v4.1: CPU 负载主口径——整机可读时用整机（标签 CPU），SELinux 拦了 /proc/stat 就退回进程口径并标「进程」 */
         private int cpuMainLoad(SystemMetrics m) { return m.sysCpuLoad >= 0 ? m.sysCpuLoad : m.cpuLoad; }
-        private String cpuMainLabel(SystemMetrics m) { return m.sysCpuLoad >= 0 ? L("CPU") : L("PROC"); }
+        private String cpuMainLabel(SystemMetrics m) {
+            // 标签跟着数据来源走：核频是「全核频率比」的整机近似，不是真负载，不能直接挂个 CPU 就当负载读
+            if (m.sysCpuLoad >= 0) return L("CPU");
+            if (m.cpuScope == 1) return L("CPU·核频");
+            return L("PROC");
+        }
 
         private String cpuVal(SystemMetrics m) {
             StringBuilder v = new StringBuilder(24);
@@ -1277,10 +1282,11 @@ public final class WinlatorHUD {
             if (has(SHOW_BATTERY)) {
                 StringBuilder t = new StringBuilder(16);
                 t.append(m.batPercent).append('%');
-                if (m.batTemp >= 0) t.append(' ').append(fmt1(m.batTemp)).append("°C");
+                if (m.batTemp >= 0) t.append(' ').append(fmtTemp(m.batTemp));
                 appVal(v, t.toString());
             }
-            if (has(SHOW_BAT_POWER) && m.batPower >= 0) appVal(v, fmtPower(m.batPower));
+            // 电池功率（CURRENT_NOW 换算）在部分机型只是估算值，已从所有形态撤掉；
+            // 「费不费电」由充放电速率表达，四形态里有专用行
             if (has(SHOW_BAT_TIME) && m.batTimeMin >= 0) appVal(v, fmtTime((int) m.batTimeMin));
             return v.toString();
         }
@@ -1299,22 +1305,22 @@ public final class WinlatorHUD {
                 if (m.sysCpuLoad >= 0) a.add(new Atom(0, G_CPU, L("CPU"), m.sysCpuLoad + "%", C_CPU, textSize, SHOW_CPU_LOAD));
                 else if (m.cpuLoad >= 0) a.add(new Atom(0, G_CPU, L("PROC"), m.cpuLoad + "%", C_CPU, textSize, SHOW_CPU_LOAD));
                 a.add(new Atom(0, G_MEM, L("RAM"), m.ramPercent + "%", C_RAM, textSize, SHOW_RAM));
-                if (m.batPower >= 0) a.add(new Atom(0, G_POWER, L("功耗"), fmtPower(m.batPower), C_BAT, textSize, SHOW_BAT_POWER));
-                if (m.cpuTemp >= 0) a.add(new Atom(0, G_CPU, L("处理器"), fmt1(m.cpuTemp) + "°C", C_CPU, textSize, SHOW_CPU_TEMP));
-                if (m.batTemp >= 0) a.add(new Atom(0, G_POWER, L("电池"), fmt1(m.batTemp) + "°C", C_BAT, textSize, SHOW_BATTERY));
+                if (!batRateText(m).isEmpty()) a.add(new Atom(0, G_POWER, L("耗电"), batRateText(m), C_BAT, textSize, SHOW_BAT_POWER));
+                if (m.cpuTemp >= 0) a.add(new Atom(0, G_CPU, L("处理器"), fmtTemp(m.cpuTemp), C_CPU, textSize, SHOW_CPU_TEMP));
+                if (m.batTemp >= 0) a.add(new Atom(0, G_POWER, L("电池"), fmtTemp(m.batTemp), C_BAT, textSize, SHOW_BATTERY));
             } else if (density == DENSITY_NORMAL) {
                 a.add(new Atom(0, G_FRAME, L("FPS"), fpsText(t, true) + " " + fmt1(t.frameTime) + "ms", fpsColor(displayFps(t)), fpsTextSize, SHOW_FPS));
                 a.add(new Atom(0, G_GPU, L("GPU"), gpuVal(m), C_GPU, textSize, SHOW_GPU_LOAD | SHOW_GPU_TEMP | SHOW_GPU_CLOCK | SHOW_VRAM));
                 a.add(new Atom(0, G_CPU, cpuMainLabel(m), cpuVal(m), C_CPU, textSize, SHOW_CPU_LOAD | SHOW_CPU_TEMP | SHOW_CPU_CLOCK));
                 a.add(new Atom(0, G_MEM, L("RAM"), fmt1(m.ramGib) + "G" + (has(SHOW_SWAP) && m.swapGib >= 0 ? " S:" + fmt1(m.swapGib) + "G" : ""), C_RAM, textSize, SHOW_RAM));
                 a.add(new Atom(0, G_POWER, L("BAT"), batVal(m), C_BAT, textSize, SHOW_BATTERY | SHOW_BAT_POWER | SHOW_BAT_TIME));
-                a.add(new Atom(0, G_FRAME, L("1%"), fmt0(t.low1), C_DIM, textSize, SHOW_1PC_LOW));
+                if (t.low1 > 0) a.add(new Atom(0, G_FRAME, L("1%"), fmt0(t.low1), C_DIM, textSize, SHOW_1PC_LOW));
             } else {
                 // DETAILED / MEGA: row0 帧质量组，row1 环境组
                 a.add(new Atom(0, G_FRAME, L("FPS"), fpsText(t, true) + " " + fmt1(t.frameTime) + "ms", fpsColor(displayFps(t)), fpsTextSize, SHOW_FPS));
                 a.add(new Atom(0, G_FRAME, L("AVG"), fmt(t.avgFps), C_DIM, textSize, SHOW_AVG_FPS));
-                a.add(new Atom(0, G_FRAME, L("1%"), fmt0(t.low1), C_DIM, textSize, SHOW_1PC_LOW));
-                a.add(new Atom(0, G_FRAME, L("0.1%"), fmt0(t.low01), C_DIM, textSize, SHOW_01PC_LOW));
+                if (t.low1 > 0) a.add(new Atom(0, G_FRAME, L("1%"), fmt0(t.low1), C_DIM, textSize, SHOW_1PC_LOW));
+                if (t.low01 > 0) a.add(new Atom(0, G_FRAME, L("0.1%"), fmt0(t.low01), C_DIM, textSize, SHOW_01PC_LOW));
                 a.add(new Atom(1, G_GPU, L("GPU"), gpuVal(m), C_GPU, textSize, SHOW_GPU_LOAD | SHOW_GPU_TEMP | SHOW_GPU_CLOCK | SHOW_VRAM));
                 a.add(new Atom(1, G_CPU, cpuMainLabel(m), cpuVal(m), C_CPU, textSize, SHOW_CPU_LOAD | SHOW_CPU_TEMP | SHOW_CPU_CLOCK));
                 a.add(new Atom(1, G_MEM, L("RAM"), fmt1(m.ramGib) + "G" + (has(SHOW_SWAP) && m.swapGib >= 0 ? " S:" + fmt1(m.swapGib) + "G" : ""), C_RAM, textSize, SHOW_RAM));
@@ -2067,6 +2073,43 @@ private final int[] cardSlot = new int[8];   // 触摸代码仍引用；新详�
             return m.thermalStatus >= 3 ? K_BAD : K_WARN;
         }
 
+        /** 温度取整：传感器精度只有 ±1°C，留一位小数是假精度 */
+        private String fmtTemp(float v) {
+            if (v < 0) return "-";
+            return fmt0(v) + "\u00B0C";
+        }
+
+        /** 内存占用 / 总量：只给占用和百分比时用户不知道机器是 12G 还是 16G */
+        private String ramUsedText(float used, float total) {
+            return total > 0 ? fmt1(used) + " / " + fmt1(total) + "G" : fmt1(used) + "G";
+        }
+
+        /** 放电速率：只报「还能撑多久」这类有用信息；充电速率受充电 IC 分段影响、满电恒为 0，不显示 */
+        private String batRateText(SystemMetrics m) {
+            if (m.charging) return "";
+            float v = m.batRatePctH;
+            if (v < 0.2f) return "";
+            return fmt1(v) + "%/h";
+        }
+
+        /** 时钟口径说明：整机口径才有 CPU 负载，读不到 /proc/stat 时只能给进程占用 */
+        private boolean cpuIsProcessScope(SystemMetrics m) {
+            return m.sysCpuLoad < 0 && m.cpuScope == 2;
+        }
+
+        /** 全核频率比口径：整机负载的近似值，不是 /proc/stat 的真负载，标签要单独标出来 */
+        private boolean cpuIsClockScope(SystemMetrics m) {
+            return m.sysCpuLoad < 0 && m.cpuScope == 1;
+        }
+
+        /** CPU 读数口径标签，跟着数值来源走，避免同一个百分比在不同口径下被混读 */
+        private String cpuScopeLabel(SystemMetrics m) {
+            if (m.sysCpuLoad >= 0) return "整机";
+            if (m.cpuScope == 1) return "核频";
+            if (m.cpuScope == 2) return "进程";
+            return "";
+        }
+
         /** 渲染环境串：DX · 引擎 */
         private String envRender() {
             String dx = has(SHOW_DX_VERSION) ? sDxVersion : "";
@@ -2075,15 +2118,19 @@ private final int[] cardSlot = new int[8];   // 触摸代码仍引用；新详�
             return !dx.isEmpty() ? dx : eng;
         }
 
-        /** 分辨率@刷新率合并一项；刷新率开关不再单独半残 */
+        /** 容器内部分辨率。刷新率是手机屏幕的，和容器分辨率不是一个来源，不再用 @ 拼成「显示模式」 */
         private String resText(SystemMetrics m) {
-            if (!(has(SHOW_RESOLUTION) || has(SHOW_REFRESH_RATE))) return "";
+            if (!has(SHOW_RESOLUTION)) return "";
             String r = sResolution == null ? "" : sResolution.trim();
-            if (r.isEmpty()) return "";
-            if (has(SHOW_REFRESH_RATE) && m.refreshRate > 0 && r.indexOf('@') < 0) {
-                r = r + "@" + fmt0(m.refreshRate) + "Hz";
-            }
+            int at = r.indexOf('@');
+            if (at > 0) r = r.substring(0, at);
             return r;
+        }
+
+        /** 屏幕刷新率：单独成项，不和容器分辨率混在一起（标签由调用方给，值里不再重复「屏」字） */
+        private String hzText(SystemMetrics m) {
+            if (!has(SHOW_REFRESH_RATE) || m.refreshRate <= 0) return "";
+            return fmt0(m.refreshRate) + "Hz";
         }
 
         private String envWine() {
@@ -2093,7 +2140,8 @@ private final int[] cardSlot = new int[8];   // 触摸代码仍引用；新详�
             return wineLabel() + " " + wv;
         }
 
-        /** CPU 大小核簇频：按每核最大频率分组，给每组核数与当前平均频率，替代大小核混算的平均值 */
+        /** CPU 大核当前频率：按每核最大频率分组，取最高频那一组的当前平均，单位 GHz。
+         *  旧实现把三个簇按「3×1.3 4×2.3 1×0.9」并列，N× 没人看得懂，三簇同时跳读数又像随机数。 */
         private String clusterFreq(SystemMetrics m) {
             int n = Math.min(m.coreCount, m.coreClock.length);
             int[] key = new int[n];
@@ -2118,13 +2166,9 @@ private final int[] cardSlot = new int[8];   // 触摸代码仍引用；新详�
                 while (j >= 0 && key[j] > kk) { key[j + 1] = key[j]; cnt[j + 1] = cnt[j]; sum[j + 1] = sum[j]; j--; }
                 key[j + 1] = kk; cnt[j + 1] = cc; sum[j + 1] = ss;
             }
-            StringBuilder b = new StringBuilder(28);
-            for (int i = 0; i < ng; i++) {
-                if (i > 0) b.append(' ');
-                b.append(cnt[i]).append('\u00D7').append(fmt1(sum[i] / (cnt[i] * 1000f)));
-            }
-            b.append("GHz");
-            return b.toString();
+            // 只取最高频那一组（性能核/超大核）：单值不会三簇一起跳
+            int top = ng - 1;
+            return fmt1(sum[top] / (cnt[top] * 1000f)) + "GHz";
         }
 
         /** 逐核负载小竖条（/proc/stat 可读时才有） */
@@ -2168,9 +2212,9 @@ private final int[] cardSlot = new int[8];   // 触摸代码仍引用；新详�
             int cpuL = has(SHOW_CPU_LOAD) ? cpuMainLoad(m) : -1;
             boolean hasCpu = cpuL >= 0;
             boolean hasGpuT = has(SHOW_GPU_TEMP) && m.gpuTemp >= 0;
-            boolean hasGpuL = !hasGpuT && has(SHOW_GPU_LOAD) && m.gpuLoad >= 0;
+            boolean hasGpuL = has(SHOW_GPU_LOAD) && m.gpuLoad >= 0;
             boolean hasGpu = hasGpuT || hasGpuL;
-            boolean hasLow = has(SHOW_1PC_LOW);
+            boolean hasLow = has(SHOW_1PC_LOW) && t.low1 > 0;
             int rows = (hasCpu ? 1 : 0) + (hasGpu ? 1 : 0) + (hasLow ? 1 : 0);
             boolean any = showFps || showFt || graph || rows > 0;
             gaugeNeedH = any ? (graph ? 118 * dp : 92 * dp) : 24 * dp;
@@ -2209,21 +2253,32 @@ private final int[] cardSlot = new int[8];   // 触摸代码仍引用；新详�
             float ry = 27 * dp;
             if (hasCpu) {
                 float v = av(SM_CPU_L, cpuL);
-                cornerRow(canvas, rx0, rxr, ry, cpuMainLabel(m), Math.round(v) + "%", colByLoad(v));
+                // 进程口径只说明这个进程占了多少核，核频口径是频率利用率，两者都不参与告警配色
+                cornerRow(canvas, rx0, rxr, ry, cpuMainLabel(m), Math.round(v) + "%",
+                        (cpuIsProcessScope(m) || cpuIsClockScope(m)) ? ink() : colByLoad(v));
                 ry += 21 * dp;
             }
-            if (hasGpuT) {
-                float v = av(SM_GPU_T, m.gpuTemp);
-                cornerRow(canvas, rx0, rxr, ry, "GPU", fmt1(v) + "\u00B0C", colByTemp(v));
-                ry += 21 * dp;
-            } else if (hasGpuL) {
-                float v = av(SM_GPU_L, m.gpuLoad);
-                cornerRow(canvas, rx0, rxr, ry, "GPU", Math.round(v) + "%", colByLoad(v));
+            if (hasGpu) {
+                // v4.4: 负载是瓶颈判断的唯一依据，温度回答烫不烫，两者不同问题、都要留一列。
+                // 原来「有温度就不显示负载」等于把 GPU 最重要的那个数藏起来。
+                StringBuilder gv = new StringBuilder(12);
+                int gcol;
+                if (hasGpuL) {
+                    float v = av(SM_GPU_L, m.gpuLoad);
+                    gv.append(Math.round(v)).append('%');
+                    gcol = colByLoad(v);
+                } else {
+                    float v = av(SM_GPU_T, m.gpuTemp);
+                    gv.append(fmtTemp(v));
+                    gcol = colByTemp(v);
+                }
+                if (hasGpuL && hasGpuT) gv.append(' ').append(fmtTemp(av(SM_GPU_T, m.gpuTemp)));
+                cornerRow(canvas, rx0, rxr, ry, "GPU", gv.toString(), gcol);
                 ry += 21 * dp;
             }
             if (hasLow) {
                 float v = av(SM_L1, (float) t.low1);
-                cornerRow(canvas, rx0, rxr, ry, "1% LOW", fmt0(v), colByFps(v));
+                cornerRow(canvas, rx0, rxr, ry, "1% LOW", fmt0(v), ink());
             }
             if (graph) drawSpark(canvas, padL, h - 30 * dp, w - padL - padR, 22 * dp, accent());
         }
@@ -2244,7 +2299,8 @@ private final int[] cardSlot = new int[8];   // 触摸代码仍引用；新详�
             float need = railBody(null, m, t, w);
             railMeasure = false;
             drawerNeedH = Math.max(need, 72 * dp);
-            if (h < drawerNeedH && drawerNeedH > 0) railPitch = Math.max(0.72f, (h - 2 * dp) / drawerNeedH);
+            // 底部留 12dp 余量：横屏贴边时最后一行（分辨率/屏幕）会被屏幕圆角和手势条吃掉半个字高
+            if (h < drawerNeedH && drawerNeedH > 0) railPitch = Math.max(0.68f, (h - 12 * dp) / drawerNeedH);
 
             scr.set(0, 0, w, h);
             bgPaint.setColor(0xFFFFFFFF);
@@ -2304,26 +2360,28 @@ private final int[] cardSlot = new int[8];   // 触摸代码仍引用；新详�
                     y += 12 * dp * pf;
                     if (d) {
                         float sx = x0;
-                        if (has(SHOW_1PC_LOW)) {
+                        if (has(SHOW_1PC_LOW) && t.low1 > 0) {
                             float lv = av(SM_L1, (float) t.low1);
                             text(c, "1%", sx, y, tLabel, inkDim(), false);
                             sx += textW2("1%", tLabel, false) + 3 * dp;
                             String sv = fmt0(lv);
-                            text(c, sv, sx, y, tBody, colByFps(lv), true);
-                            sx += textW2(sv, tBody, true) + 8 * dp;
-                        }
-                        if (has(SHOW_AVG_FPS)) {
-                            text(c, "AVG", sx, y, tLabel, inkDim(), false);
-                            sx += textW2("AVG", tLabel, false) + 3 * dp;
-                            String sv = fmt0(av(SM_AVG, (float) t.avgFps));
                             text(c, sv, sx, y, tBody, ink(), true);
                             sx += textW2(sv, tBody, true) + 8 * dp;
                         }
-                        if (has(SHOW_01PC_LOW)) {
+                        // 会话均值几乎不动，和当前帧率差不出 10 帧时只是噪音
+                        float avgS = av(SM_AVG, (float) t.avgFps);
+                        if (has(SHOW_AVG_FPS) && Math.abs(avgS - fpsS) > 10f) {
+                            text(c, "AVG", sx, y, tLabel, inkDim(), false);
+                            sx += textW2("AVG", tLabel, false) + 3 * dp;
+                            String sv = fmt0(avgS);
+                            text(c, sv, sx, y, tBody, ink(), true);
+                            sx += textW2(sv, tBody, true) + 8 * dp;
+                        }
+                        if (has(SHOW_01PC_LOW) && t.low01 > 0) {
                             float v = av(SM_L01, (float) t.low01);
                             text(c, "0.1%", sx, y, tLabel, inkDim(), false);
                             sx += textW2("0.1%", tLabel, false) + 3 * dp;
-                            text(c, fmt0(v), sx, y, tBody, colByFps(v), true);
+                            text(c, fmt0(v), sx, y, tBody, ink(), true);
                         }
                     }
                 }
@@ -2344,30 +2402,36 @@ private final int[] cardSlot = new int[8];   // 触摸代码仍引用；新详�
                     || (has(SHOW_CPU_CLOCK) && !clf.isEmpty())
                     || (has(SHOW_CPU_CORES) && m.coreLoadValid);
             if (cpuAny) {
-                String scope = m.sysCpuLoad >= 0 ? "整机" : "";
+                String scope = cpuScopeLabel(m);
                 y = railHead(c, d, x0, xr, y, pf, "CPU", scope, !first);
                 first = false;
                 int cpuL = cpuMainLoad(m);
+                boolean sysScope = !cpuIsProcessScope(m);
                 if (has(SHOW_CPU_LOAD) && cpuL >= 0) {
-                    float v = av(SM_CPU_L, cpuL);
-                    if (d) {
-                        String lab = m.sysCpuLoad >= 0 ? "CPU" : "进程";
-                        railRow(c, x0, xr, y, lab, Math.round(v) + "%", colByLoad(v));
-                        hairBar(c, x0, y + 3 * dp, cw, 2.2f * dp, v / 100f, barByLoad(v));
+                    if (sysScope) {
+                        float v = av(SM_CPU_L, cpuL);
+                        if (d) {
+                            railRow(c, x0, xr, y, "负载", Math.round(v) + "%", colByLoad(v));
+                            hairBar(c, x0, y + 3 * dp, cw, 2.2f * dp, v / 100f, barByLoad(v));
+                        }
+                        y += 17 * dp * pf;
+                        // v4.4: 不再同时挂「进程 xx%」。真机实拍里「负载 41% / 进程 13%」两行并列，
+                        // 读者第一反应是两个数打架（其实一个是整机、一个是本进程），
+                        // 排障真要进程占用时看 CPU 分节标题右侧的口径标记已足够；
+                        // 少这一行也正好让抽屉在横屏 320dp 高度内不再裁掉 ENV 末行。
+                    } else if (m.cpuLoad >= 0) {
+                        // 兜底口径：拿不到 /proc/<pid> 时只剩核频比，标签必须和数值来源一致
+                        if (d) railRow(c, x0, xr, y, m.cpuScope == 1 ? "核频" : "进程", m.cpuLoad + "%", ink());
+                        y += 15 * dp * pf;
                     }
-                    y += 17 * dp * pf;
-                }
-                if (m.sysCpuLoad >= 0 && has(SHOW_CPU_LOAD) && m.cpuLoad >= 0) {
-                    if (d) railRow(c, x0, xr, y, "进程", m.cpuLoad + "%", ink());
-                    y += 15 * dp * pf;
                 }
                 if (has(SHOW_CPU_TEMP) && m.cpuTemp >= 0) {
                     float v = av(SM_CPU_T, m.cpuTemp);
-                    if (d) railRow(c, x0, xr, y, "温度", fmt1(v) + "\u00B0C", colByTemp(v));
+                    if (d) railRow(c, x0, xr, y, "温度", fmtTemp(v), colByTemp(v));
                     y += 15 * dp * pf;
                 }
                 if (has(SHOW_CPU_CLOCK) && !clf.isEmpty()) {
-                    if (d) railRow(c, x0, xr, y, "簇频", fitText(clf, cw - 32 * dp, tBody), ink());
+                    if (d) railRow(c, x0, xr, y, "频率", clf, ink());
                     y += 15 * dp * pf;
                 }
                 if (has(SHOW_CPU_CORES) && m.coreLoadValid) {
@@ -2386,7 +2450,7 @@ private final int[] cardSlot = new int[8];   // 触摸代码仍引用；新详�
                     || (has(SHOW_GPU_CLOCK) && m.gpuClock >= 0)
                     || (has(SHOW_VRAM) && m.vramGib >= 0);
             if (gpuAny) {
-                y = railHead(c, d, x0, xr, y, pf, "GPU", "", !first);
+                y = railHead(c, d, x0, xr, y, pf, "GPU", m.gpuName, !first);
                 first = false;
                 if (has(SHOW_GPU_LOAD) && m.gpuLoad >= 0) {
                     float v = av(SM_GPU_L, m.gpuLoad);
@@ -2398,7 +2462,7 @@ private final int[] cardSlot = new int[8];   // 触摸代码仍引用；新详�
                 }
                 if (has(SHOW_GPU_TEMP) && m.gpuTemp >= 0) {
                     float v = av(SM_GPU_T, m.gpuTemp);
-                    if (d) railRow(c, x0, xr, y, "温度", fmt1(v) + "\u00B0C", colByTemp(v));
+                    if (d) railRow(c, x0, xr, y, "温度", fmtTemp(v), colByTemp(v));
                     y += 15 * dp * pf;
                 }
                 if (has(SHOW_GPU_CLOCK) && m.gpuClock >= 0) {
@@ -2413,44 +2477,42 @@ private final int[] cardSlot = new int[8];   // 触摸代码仍引用；新详�
                 y += 1 * dp;
             }
 
-            // MEMORY：内存 + Swap
-            if (has(SHOW_RAM) || (has(SHOW_SWAP) && m.swapGib >= 0)) {
+            // MEMORY：内存占用 / 总量（不再显示系统 Swap，那不是游戏占的）
+            if (has(SHOW_RAM)) {
                 y = railHead(c, d, x0, xr, y, pf, "MEMORY", "", !first);
                 first = false;
                 if (has(SHOW_RAM)) {
                     float ramG = av(SM_RAM_G, m.ramGib), ramP = av(SM_RAM_P, m.ramPercent);
                     if (d) {
-                        railRow(c, x0, xr, y, "内存", fmt1(ramG) + "G \u00B7 " + Math.round(ramP) + "%", colByLoad(ramP));
-                        hairBar(c, x0, y + 3 * dp, cw, 2.2f * dp, ramP / 100f, barByLoad(ramP));
+                        railRow(c, x0, xr, y, "内存", ramUsedText(ramG, m.ramTotalGib) + " \u00B7 " + Math.round(ramP) + "%", ink());
+                        hairBar(c, x0, y + 3 * dp, cw, 2.2f * dp, ramP / 100f, accent());
                     }
                     y += 17 * dp * pf;
-                }
-                if (has(SHOW_SWAP) && m.swapGib >= 0) {
-                    if (d) railRow(c, x0, xr, y, "Swap", fmt1(av(SM_SWAP, m.swapGib)) + "G", ink());
-                    y += 15 * dp * pf;
                 }
                 y += 1 * dp;
             }
 
-            // POWER：电池（%·°C）、电池功率、剩余；节流只在真的触发时显示
-            boolean powerAny = has(SHOW_BATTERY) || (has(SHOW_BAT_POWER) && m.batPower >= 0)
+            // POWER：电量、充放电速率（来自电量实际变化）、续航；节流只在真的触发时显示
+            String br = batRateText(m);
+            boolean powerAny = has(SHOW_BATTERY) || !br.isEmpty()
                     || (has(SHOW_BAT_TIME) && m.batTimeMin >= 0) || m.thermalStatus != 0;
             if (powerAny) {
                 y = railHead(c, d, x0, xr, y, pf, "POWER", "", !first);
                 first = false;
                 if (has(SHOW_BATTERY)) {
                     if (d) {
-                        String bv = m.batPercent + "%" + (m.batTemp >= 0 ? " \u00B7 " + fmt1(m.batTemp) + "\u00B0C" : "");
+                        String bv = m.batPercent + "%" + (m.batTemp >= 0 ? " \u00B7 " + fmtTemp(m.batTemp) : "");
                         railRow(c, x0, xr, y, "电池", bv, m.batPercent <= 15 ? K_BAD : ink());
                     }
                     y += 15 * dp * pf;
                 }
-                if (has(SHOW_BAT_POWER) && m.batPower >= 0) {
-                    if (d) railRow(c, x0, xr, y, "电池功率", fmtPower(av(SM_BAT_W, m.batPower)), ink());
+                if (!br.isEmpty()) {
+                    // 速率由电量随时间的变化算出；窗口不够时整行不出现，不填 0 也不猜
+                    if (d) railRow(c, x0, xr, y, m.charging ? "充电" : "耗电", br, ink());
                     y += 15 * dp * pf;
                 }
                 if (has(SHOW_BAT_TIME) && m.batTimeMin >= 0) {
-                    if (d) railRow(c, x0, xr, y, "剩余", fmtTime((int) m.batTimeMin), ink());
+                    if (d) railRow(c, x0, xr, y, "续航", fmtTime((int) m.batTimeMin), ink());
                     y += 15 * dp * pf;
                 }
                 if (m.thermalStatus != 0) {
@@ -2469,13 +2531,16 @@ private final int[] cardSlot = new int[8];   // 触摸代码仍引用；新详�
                 y += 1 * dp;
             }
 
-            // ENV：容器环境（渲染 / Wine·分辨率），合并两行；不放程序名、会话、磁盘
-            String er = envRender(), ew = envWine(), ers = resText(m);
-            String envA = er;
-            String envB = "";
-            if (!ew.isEmpty() && !ers.isEmpty()) envB = ew + " \u00B7 " + ers;
-            else if (!ew.isEmpty()) envB = ew;
-            else if (!ers.isEmpty()) envB = ers;
+            // ENV：容器环境
+            // 第一行运行时（DX · 引擎 · Wine），第二行显示参数（容器分辨率 · 屏幕刷新率）
+            String er = envRender(), ew = envWine(), ers = resText(m), ehz = hzText(m);
+            StringBuilder runSb = new StringBuilder(40);
+            if (!er.isEmpty()) runSb.append(er);
+            if (!ew.isEmpty()) { if (runSb.length() > 0) runSb.append(" \u00B7 "); runSb.append(ew); }
+            String envA = runSb.toString();
+            String envB = ers;
+            // 刷新率是手机屏幕的，不是容器渲染分辨率，加「屏」字区分两个来源
+            if (!ehz.isEmpty()) envB = envB.isEmpty() ? ("屏 " + ehz) : envB + " \u00B7 屏 " + ehz;
             if (!envA.isEmpty() || !envB.isEmpty()) {
                 if (!first) {
                     y += 4 * dp * pf;
@@ -2536,8 +2601,8 @@ private final int[] cardSlot = new int[8];   // 触摸代码仍引用；新详�
 
             float fpsS = av(SM_FPS, (float) displayFps(t));
             float ftS = av(SM_FT, (float) t.frameTime);
-            float low1 = av(SM_L1, (float) t.low1);
-            float low01 = av(SM_L01, (float) t.low01);
+            float low1 = t.low1 > 0 ? av(SM_L1, (float) t.low1) : -1f;
+            float low01 = t.low01 > 0 ? av(SM_L01, (float) t.low01) : -1f;
             int bigSize = tBig + (int)(4 * dp);
             int cpuL = cpuMainLoad(m);
 
@@ -2556,31 +2621,29 @@ private final int[] cardSlot = new int[8];   // 触摸代码仍引用；新详�
                     // FLOW：流不流畅
                     caption(canvas, "FLOW", ix, titleY);
                     boolean fpsOn = has(SHOW_FPS), ftOn = has(SHOW_FRAMETIME);
-                    boolean flowData = (fpsOn && fpsS > 0) || (ftOn && ftS > 0);
-                    if (flowData) {
-                        int st = 0;
-                        if (fpsS < 30f || (has(SHOW_1PC_LOW) && low1 > 0 && low1 < 20f)) st = 2;
-                        else if (fpsS < 55f || (has(SHOW_1PC_LOW) && low1 > 0 && low1 < 30f)) st = 1;
-                        pill(canvas, ir, y + 7 * dp, st == 0 ? "流畅" : (st == 1 ? "掉帧" : "卡顿"),
-                                st == 0 ? K_GOOD : (st == 1 ? K_WARN : K_BAD));
-                    }
+                    // 不再挂「流畅/掉帧/卡顿」胶囊：整体判定和主值颜色经常打架（54fps 黄字配红胶囊），
+                    // 结论交给 lows 数字自己着色，读的是「最低帧够不够」，不是给整个会话下判决
                     if (fpsOn) bigWithUnit(canvas, ix, mainY, String.valueOf(Math.round(fpsS)), "fps", colByFps(fpsS), bigSize);
                     else if (ftOn) bigWithUnit(canvas, ix, mainY, fmt1(ftS), "ms", colByFps(fpsS), bigSize);
-                    else if (has(SHOW_1PC_LOW)) bigWithUnit(canvas, ix, mainY, fmt0(low1), "1% low", colByFps(low1), bigSize);
+                    else if (has(SHOW_1PC_LOW) && low1 > 0) bigWithUnit(canvas, ix, mainY, fmt0(low1), "1% low", colByFps(low1), bigSize);
                     else text(canvas, "\u2014", ix, mainY, bigSize, inkDim(), true);
                     // 副行：帧时间 / AVG + lows
                     if (fpsOn && ftOn) subRow(canvas, ix, ir, sub1Y, "帧时间", fmt1(ftS) + "ms", ink());
                     else if (has(SHOW_AVG_FPS)) subRow(canvas, ix, ir, sub1Y, "AVG", fmt0(av(SM_AVG, (float) t.avgFps)) + " fps", ink());
                     StringBuilder sb = new StringBuilder(24);
-                    if (has(SHOW_1PC_LOW)) sb.append("1% ").append(fmt0(low1));
-                    if (has(SHOW_01PC_LOW)) { if (sb.length() > 0) sb.append("  "); sb.append("0.1% ").append(fmt0(low01)); }
+                    if (has(SHOW_1PC_LOW) && low1 > 0) sb.append("1% ").append(fmt0(low1));
+                    if (has(SHOW_01PC_LOW) && low01 > 0) { if (sb.length() > 0) sb.append("  "); sb.append("0.1% ").append(fmt0(low01)); }
                     if (sb.length() > 0) {
-                        int lc = has(SHOW_1PC_LOW) && low1 > 0 ? colByFps(low1) : ink();
+                        // lows 取 1% 与 0.1% 里更差的那个着色：<25 红，<40 黄，其余中性
+                        float worst = -1f;
+                        if (has(SHOW_1PC_LOW) && low1 > 0) worst = low1;
+                        if (has(SHOW_01PC_LOW) && low01 > 0 && (worst < 0 || low01 < worst)) worst = low01;
+                        int lc = worst < 0 ? ink() : (worst < 25f ? K_BAD : (worst < 40f ? K_WARN : ink()));
                         subRow(canvas, ix, ir, sub2Y, "", sb.toString(), lc);
                     }
                     if (has(SHOW_GRAPH)) drawSpark(canvas, ix, y + 90 * dp, iw, 17 * dp, accent());
                 } else if (i == 1) {
-                    // GPU：烫不烫、有没有瓶颈
+                    // GPU：烫不烫、有没有瓶颈；型号进副行，标题不再硬塞
                     caption(canvas, "GPU", ix, titleY);
                     boolean loadOn = has(SHOW_GPU_LOAD) && m.gpuLoad >= 0;
                     boolean tempOn = has(SHOW_GPU_TEMP) && m.gpuTemp >= 0;
@@ -2590,8 +2653,9 @@ private final int[] cardSlot = new int[8];   // 触摸代码仍引用；新详�
                     boolean gpuFlagOn = has(SHOW_GPU_LOAD) || has(SHOW_GPU_TEMP) || has(SHOW_GPU_CLOCK) || has(SHOW_VRAM);
                     if (anyGpu) {
                         int st = (m.gpuTemp >= 80 || m.gpuLoad >= 90) ? 2 : ((m.gpuTemp >= 60 || m.gpuLoad >= 75) ? 1 : 0);
-                        pill(canvas, ir, y + 7 * dp, st == 2 ? (m.gpuTemp >= 80 ? "过热" : "满载") : (st == 1 ? "偏高" : "正常"),
-                                st == 2 ? K_BAD : (st == 1 ? K_WARN : K_GOOD));
+                        // 常态不占胶囊位：全绿的「正常」是视觉噪音，只有真的偏高才出现
+                        if (st > 0) pill(canvas, ir, y + 7 * dp, st == 2 ? (m.gpuTemp >= 80 ? "过热" : "满载") : "偏高",
+                                st == 2 ? K_BAD : K_WARN);
                         int mainKind; // 0=load 1=temp 2=clock 3=vram
                         String mainS; String unit; int mainC = ink();
                         if (loadOn) {
@@ -2599,7 +2663,7 @@ private final int[] cardSlot = new int[8];   // 触摸代码仍引用；新详�
                             mainS = String.valueOf(Math.round(v)); unit = "%"; mainC = colByLoad(v);
                         } else if (tempOn) {
                             mainKind = 1; float v = av(SM_GPU_T, m.gpuTemp);
-                            mainS = fmt1(v); unit = "\u00B0C"; mainC = colByTemp(v);
+                            mainS = fmt0(v); unit = "\u00B0C"; mainC = colByTemp(v);
                         } else if (clkOn) {
                             mainKind = 2; mainS = String.valueOf(m.gpuClock); unit = "MHz";
                         } else {
@@ -2610,7 +2674,7 @@ private final int[] cardSlot = new int[8];   // 触摸代码仍引用；新详�
                         float ry = sub1Y;
                         if (tempOn && mainKind != 1 && row < 2) {
                             float v = av(SM_GPU_T, m.gpuTemp);
-                            subRow(canvas, ix, ir, ry, "温度", fmt1(v) + "\u00B0C", colByTemp(v));
+                            subRow(canvas, ix, ir, ry, "温度", fmtTemp(v), colByTemp(v));
                             ry += 16 * dp; row++;
                         }
                         if (loadOn && mainKind != 0 && row < 2) {
@@ -2626,8 +2690,13 @@ private final int[] cardSlot = new int[8];   // 触摸代码仍引用；新详�
                             subRow(canvas, ix, ir, ry, "显存", fmt1(av(SM_VRAM, m.vramGib)) + "G", ink());
                             row++;
                         }
+                        // 型号优先级最低：有富余行才显示
+                        if (!m.gpuName.isEmpty() && row < 2) {
+                            subRow(canvas, ix, ir, ry, "型号", m.gpuName, inkDim());
+                            row++;
+                        }
+                        // 条只表示负载占比；温度有数字就够，画成条既不直观又像「没数据的空条」
                         if (loadOn) hairBar(canvas, ix, barY, iw, 3 * dp, m.gpuLoad / 100f, barByLoad(m.gpuLoad));
-                        else if (tempOn) hairBar(canvas, ix, barY, iw, 3 * dp, Math.min(1f, m.gpuTemp / 100f), colByTemp(m.gpuTemp));
                     } else if (gpuFlagOn && !m.gpuName.isEmpty()) {
                         // 无动态数据时回退显示 GPU 型号（受 GPU 相关开关控制，不再无条件出现）
                         text(canvas, fitText(m.gpuName, iw, tMid), ix, mainY, tMid, ink(), true);
@@ -2640,105 +2709,109 @@ private final int[] cardSlot = new int[8];   // 触摸代码仍引用；新详�
                     String clf = clusterFreq(m);
                     boolean loadOn = has(SHOW_CPU_LOAD) && cpuL >= 0;
                     boolean tempOn = has(SHOW_CPU_TEMP) && m.cpuTemp >= 0;
+                    boolean realSys = m.sysCpuLoad >= 0;
+                    boolean approxScope = cpuIsClockScope(m) || cpuIsProcessScope(m);
                     if (loadOn || tempOn || (has(SHOW_CPU_CLOCK) && !clf.isEmpty())) {
-                        if (loadOn) {
+                        if (loadOn && realSys) {
                             float v = av(SM_CPU_L, cpuL);
                             int st = v >= 90f ? 2 : (v >= 75f ? 1 : 0);
-                            pill(canvas, ir, y + 7 * dp, st == 2 ? "满载" : (st == 1 ? "偏忙" : "正常"),
-                                    st == 2 ? K_BAD : (st == 1 ? K_WARN : K_GOOD));
-                        } else {
-                            pill(canvas, ir, y + 7 * dp, m.sysCpuLoad >= 0 ? "整机" : "进程", inkFaint());
+                            // 正常态不占胶囊位，出现即代表值得看
+                            if (st > 0) pill(canvas, ir, y + 7 * dp, st == 2 ? "满载" : "偏忙", st == 2 ? K_BAD : K_WARN);
+                        } else if (loadOn && approxScope) {
+                            // 近似口径（核频比/进程）不参与告警阈值判定，只用灰胶囊写明来源
+                            String sl = cpuScopeLabel(m);
+                            if (!sl.isEmpty()) pill(canvas, ir, y + 7 * dp, sl, inkFaint());
                         }
                     }
-                    if (loadOn) bigWithUnit(canvas, ix, mainY, String.valueOf(Math.round(av(SM_CPU_L, cpuL))), "%", colByLoad(av(SM_CPU_L, cpuL)), bigSize);
-                    else if (tempOn) bigWithUnit(canvas, ix, mainY, fmt1(av(SM_CPU_T, m.cpuTemp)), "\u00B0C", colByTemp(av(SM_CPU_T, m.cpuTemp)), bigSize);
+                    if (loadOn) bigWithUnit(canvas, ix, mainY, String.valueOf(Math.round(av(SM_CPU_L, cpuL))), "%",
+                            realSys ? colByLoad(av(SM_CPU_L, cpuL)) : ink(), bigSize);
+                    else if (tempOn) bigWithUnit(canvas, ix, mainY, fmt0(av(SM_CPU_T, m.cpuTemp)), "\u00B0C", colByTemp(av(SM_CPU_T, m.cpuTemp)), bigSize);
                     else if (has(SHOW_CPU_CLOCK) && !clf.isEmpty()) text(canvas, fitText(clf, iw, tMid), ix, mainY, tMid, ink(), true);
                     else text(canvas, "\u2014", ix, mainY, bigSize, inkDim(), true);
                     float ry = sub1Y;
                     int rows = 0;
                     if (tempOn && loadOn) {
                         float v = av(SM_CPU_T, m.cpuTemp);
-                        subRow(canvas, ix, ir, ry, "温度", fmt1(v) + "\u00B0C", colByTemp(v));
+                        subRow(canvas, ix, ir, ry, "温度", fmtTemp(v), colByTemp(v));
                         ry += 16 * dp; rows++;
                     }
                     if (has(SHOW_CPU_CLOCK) && !clf.isEmpty() && rows < 2) {
-                        String cf = clf.endsWith("GHz") ? clf.substring(0, clf.length() - 3) : clf;
-                        text(canvas, "簇频", ix, ry, tLabel, inkDim(), false);
-                        float lw = textW2("簇频", tLabel, false) + 6 * dp;
-                        rightText(canvas, fitText(cf, iw - lw, tLabel), ir, ry, tLabel, ink(), false);
+                        text(canvas, "频率", ix, ry, tLabel, inkDim(), false);
+                        float lw = textW2("频率", tLabel, false) + 6 * dp;
+                        rightText(canvas, fitText(clf, iw - lw, tLabel), ir, ry, tLabel, ink(), false);
                         rows++;
                     }
                     if (has(SHOW_CPU_CORES) && m.coreLoadValid) coreBars(canvas, ix, ir, barY + 1 * dp, 14 * dp, m);
-                    else if (loadOn) hairBar(canvas, ix, barY, iw, 3 * dp, av(SM_CPU_L, cpuL) / 100f, barByLoad(av(SM_CPU_L, cpuL)));
+                    else if (loadOn) hairBar(canvas, ix, barY, iw, 3 * dp, av(SM_CPU_L, cpuL) / 100f,
+                            realSys ? barByLoad(av(SM_CPU_L, cpuL)) : inkFaint());
                 } else if (i == 3) {
-                    // MEMORY：显存放首位，其次内存；不再显示“可用”
+                    // MEMORY：占用率主值 + 占用/总量副值；系统 Swap 不是游戏占的，不显示
                     caption(canvas, "MEMORY", ix, titleY);
                     boolean vramOn = has(SHOW_VRAM) && m.vramGib >= 0;
                     boolean ramOn = has(SHOW_RAM);
+                    float ramP = av(SM_RAM_P, m.ramPercent);
                     if (ramOn) {
-                        float ramP = av(SM_RAM_P, m.ramPercent);
-                        int st = ramP >= 85f ? 2 : (ramP >= 70f ? 1 : 0);
-                        pill(canvas, ir, y + 7 * dp, st == 2 ? "紧张" : (st == 1 ? "偏高" : "充足"),
-                                st == 2 ? K_BAD : (st == 1 ? K_WARN : K_GOOD));
+                        // Android 会主动把内存吃到七成上下，低于 90% 标「偏高」是误报
+                        if (ramP >= 90f) pill(canvas, ir, y + 7 * dp, "紧张", K_BAD);
                     } else if (vramOn) {
                         pill(canvas, ir, y + 7 * dp, "显存", inkFaint());
                     }
                     if (vramOn) bigWithUnit(canvas, ix, mainY, fmt1(av(SM_VRAM, m.vramGib)), "G VRAM", ink(), bigSize);
-                    else if (ramOn) bigWithUnit(canvas, ix, mainY, fmt1(av(SM_RAM_G, m.ramGib)), "G", ink(), bigSize);
+                    else if (ramOn) bigWithUnit(canvas, ix, mainY, String.valueOf(Math.round(ramP)), "%", ink(), bigSize);
                     else text(canvas, "\u2014", ix, mainY, bigSize, inkDim(), true);
                     float ry = sub1Y;
                     if (ramOn) {
-                        float ramG = av(SM_RAM_G, m.ramGib), ramP = av(SM_RAM_P, m.ramPercent);
-                        // 显存为主值时内存显示 G·%；内存为主值时只补占用百分比，避免和主值重复
-                        String memSub = vramOn ? (fmt1(ramG) + "G \u00B7 " + Math.round(ramP) + "%") : (Math.round(ramP) + "%");
-                        subRow(canvas, ix, ir, ry, "内存", memSub, colByLoad(ramP));
+                        float ramG = av(SM_RAM_G, m.ramGib);
+                        // 主值是占用率时，副值补「占用 / 总量」；主值是显存时，副值补内存占用
+                        String memSub = vramOn
+                                ? (ramUsedText(ramG, m.ramTotalGib) + " \u00B7 " + Math.round(ramP) + "%")
+                                : ramUsedText(ramG, m.ramTotalGib);
+                        subRow(canvas, ix, ir, ry, "内存", memSub, ink());
                         ry += 16 * dp;
                     }
-                    if (has(SHOW_SWAP) && m.swapGib >= 0) {
-                        subRow(canvas, ix, ir, ry, "Swap", fmt1(av(SM_SWAP, m.swapGib)) + "G", ink());
-                    }
-                    if (ramOn) hairBar(canvas, ix, barY, iw, 3 * dp, av(SM_RAM_P, m.ramPercent) / 100f, barByLoad(av(SM_RAM_P, m.ramPercent)));
+                    if (ramOn) hairBar(canvas, ix, barY, iw, 3 * dp, ramP / 100f, accent());
                     else if (vramOn) hairBar(canvas, ix, barY, iw, 3 * dp, Math.min(1f, av(SM_VRAM, m.vramGib) / 12f), accent());
                 } else if (i == 4) {
                     // POWER：电池 / 充电 / 节流状态
                     caption(canvas, "POWER", ix, titleY);
                     boolean batOn = has(SHOW_BATTERY);
-                    boolean pwrOn = has(SHOW_BAT_POWER) && m.batPower >= 0;
-                    if (batOn || pwrOn || m.thermalStatus > 0) {
-                        if (m.thermalStatus > 0) pill(canvas, ir, y + 7 * dp, "节流", thermalColor(m));
-                        else if (m.charging) pill(canvas, ir, y + 7 * dp, "充电", K_GOOD);
-                        else if (batOn && m.batPercent <= 15) pill(canvas, ir, y + 7 * dp, "低电", K_BAD);
-                        else pill(canvas, ir, y + 7 * dp, "放电", inkDim());
-                    }
-                    if (pwrOn) bigWithUnit(canvas, ix, mainY, fmtPower(av(SM_BAT_W, m.batPower)), "", ink(), bigSize);
-                    else if (batOn) bigWithUnit(canvas, ix, mainY, String.valueOf(m.batPercent), "%", m.batPercent <= 15 ? K_BAD : ink(), bigSize);
+                    String br = batRateText(m);
+                    // 胶囊只在有结论时出现：节流 > 低电 > 充电；「放电」是常态，不占位
+                    if (m.thermalStatus > 0) pill(canvas, ir, y + 7 * dp, "节流", thermalColor(m));
+                    else if (batOn && m.batPercent <= 15) pill(canvas, ir, y + 7 * dp, "低电", K_BAD);
+                    else if (m.charging) pill(canvas, ir, y + 7 * dp, "充电", K_GOOD);
+                    if (batOn) bigWithUnit(canvas, ix, mainY, String.valueOf(m.batPercent), "%", m.batPercent <= 15 ? K_BAD : ink(), bigSize);
                     else text(canvas, "\u2014", ix, mainY, bigSize, inkDim(), true);
                     float ry = sub1Y;
-                    if (batOn && pwrOn) {
-                        String bv = m.batPercent + "%" + (m.batTemp >= 0 ? " \u00B7 " + fmt1(m.batTemp) + "\u00B0C" : "");
-                        subRow(canvas, ix, ir, ry, "电量", bv, ink());
-                        ry += 16 * dp;
+                    if (batOn) {
+                        // 温度与充放电速率并一行，把第二行留给续航
+                        StringBuilder bv = new StringBuilder(16);
+                        if (m.batTemp >= 0) bv.append(fmtTemp(m.batTemp));
+                        if (!br.isEmpty()) { if (bv.length() > 0) bv.append(" \u00B7 "); bv.append(br); }
+                        if (bv.length() > 0) { subRow(canvas, ix, ir, ry, "", bv.toString(), ink()); ry += 16 * dp; }
                     }
                     if (m.thermalStatus > 0) {
                         subRow(canvas, ix, ir, ry, "温控", thermalName(m), thermalColor(m));
                     } else if (has(SHOW_BAT_TIME) && m.batTimeMin >= 0) {
-                        subRow(canvas, ix, ir, ry, "剩余", fmtTime((int) m.batTimeMin), ink());
+                        subRow(canvas, ix, ir, ry, "续航", fmtTime((int) m.batTimeMin), ink());
                     }
                     if (batOn) hairBar(canvas, ix, barY, iw, 3 * dp, m.batPercent / 100f, m.batPercent <= 15 ? K_BAD : accent());
                 } else {
-                    // ENV：容器环境 + 帧生成输入→输出（容器提供时）
+                    // ENV：容器环境 + 帧生成输入→输出（容器提供时）；「就绪」这种没有定义的状态胶囊已去掉
                     caption(canvas, "ENV", ix, titleY);
-                    String er = envRender(), ers = resText(m);
+                    String er = envRender(), ehz = hzText(m);
                     String ewv = has(SHOW_WINE_VERSION) ? wineValue() : "";
                     if ("-".equals(ewv)) ewv = "";
+                    // 容器分辨率与手机屏幕刷新率是两个来源，分两行放，拼一起会被卡片宽度裁掉后半段
+                    String edisp = resText(m);
                     boolean gen = t.getExternalFps() > 0 && t.fps > 0 && Math.abs(t.getExternalFps() - t.fps) > 1.5;
-                    boolean anyEnv = !er.isEmpty() || !ewv.isEmpty() || !ers.isEmpty() || gen;
-                    if (anyEnv) pill(canvas, ir, y + 7 * dp, "就绪", K_GOOD);
-                    else pill(canvas, ir, y + 7 * dp, "未设", inkFaint());
+                    boolean anyEnv = !er.isEmpty() || !ewv.isEmpty() || !edisp.isEmpty() || !ehz.isEmpty() || gen;
+                    if (!anyEnv) pill(canvas, ir, y + 7 * dp, "未设", inkFaint());
                     float ry = y + 42 * dp;
                     if (!er.isEmpty()) { subRow(canvas, ix, ir, ry, "渲染", er, ink()); ry += 16 * dp; }
                     if (!ewv.isEmpty()) { subRow(canvas, ix, ir, ry, wineLabel(), ewv, ink()); ry += 16 * dp; }
-                    if (!ers.isEmpty()) { subRow(canvas, ix, ir, ry, "显示", ers, ink()); ry += 16 * dp; }
+                    if (!edisp.isEmpty()) { subRow(canvas, ix, ir, ry, "分辨率", edisp, ink()); ry += 16 * dp; }
+                    if (!ehz.isEmpty()) { subRow(canvas, ix, ir, ry, "屏幕", ehz, ink()); ry += 16 * dp; }
                     if (gen) { subRow(canvas, ix, ir, ry, "帧生成", fmt0(t.fps) + "\u2192" + fmt0(t.getExternalFps()), accent()); ry += 16 * dp; }
                     if (!anyEnv) text(canvas, "\u2014", ix, mainY, bigSize, inkDim(), true);
                 }
@@ -2748,9 +2821,9 @@ private final int[] cardSlot = new int[8];   // 触摸代码仍引用；新详�
         // ---------- 形态 4：遥测带（状态信号条） ----------
         private float ribbonNeedW = 0;
         private boolean ribMeasure = false;
-        private final String[] ribSL = new String[14];
-        private final String[] ribSV = new String[14];
-        private final int[] ribSC = new int[14];
+        private final String[] ribSL = new String[16];
+        private final String[] ribSV = new String[16];
+        private final int[] ribSC = new int[16];
         private int ribSN = 0;
 
         private float ribKVW(String label, String value) {
@@ -2819,32 +2892,40 @@ private final int[] cardSlot = new int[8];   // 触摸代码仍引用；新详�
 
         private void buildRibbonSub(SystemMetrics m, FrameTracker t) {
             int n = 0;
-            if (has(SHOW_1PC_LOW)) {
+            if (has(SHOW_1PC_LOW) && t.low1 > 0) {
                 float v = av(SM_L1, (float) t.low1);
-                ribSL[n] = "1%"; ribSV[n] = fmt0(v); ribSC[n++] = colByFps(v);
+                ribSL[n] = "1%"; ribSV[n] = fmt0(v); ribSC[n++] = ink();
             }
-            if (has(SHOW_01PC_LOW)) {
+            if (has(SHOW_01PC_LOW) && t.low01 > 0) {
                 float v = av(SM_L01, (float) t.low01);
-                ribSL[n] = "0.1%"; ribSV[n] = fmt0(v); ribSC[n++] = colByFps(v);
+                ribSL[n] = "0.1%"; ribSV[n] = fmt0(v); ribSC[n++] = ink();
             }
-            if (has(SHOW_AVG_FPS)) {
-                ribSL[n] = "AVG"; ribSV[n] = fmt0(av(SM_AVG, (float) t.avgFps)); ribSC[n++] = ink();
+            float avgS = av(SM_AVG, (float) t.avgFps);
+            float fpsS = av(SM_FPS, (float) displayFps(t));
+            // 会话均值几乎不动，和当前帧率差不出 10 帧时不上带
+            if (has(SHOW_AVG_FPS) && Math.abs(avgS - fpsS) > 10f) {
+                ribSL[n] = "AVG"; ribSV[n] = fmt0(avgS); ribSC[n++] = ink();
             }
             if (has(SHOW_CPU_TEMP) && m.cpuTemp >= 0) {
                 float v = av(SM_CPU_T, m.cpuTemp);
-                ribSL[n] = "CPU温度"; ribSV[n] = fmt1(v) + "\u00B0C"; ribSC[n++] = colByTemp(v);
+                ribSL[n] = "CPU温度"; ribSV[n] = fmtTemp(v); ribSC[n++] = colByTemp(v);
             }
             if (m.thermalStatus != 0) {
                 ribSL[n] = "节流"; ribSV[n] = thermalName(m); ribSC[n++] = thermalColor(m);
             }
             if (has(SHOW_BATTERY)) {
-                ribSL[n] = "电量"; ribSV[n] = m.batPercent + "%" + (m.batTemp >= 0 ? " " + fmt1(m.batTemp) + "\u00B0C" : ""); ribSC[n++] = m.batPercent <= 15 ? K_BAD : ink();
+                ribSL[n] = "电量"; ribSV[n] = m.batPercent + "%" + (m.batTemp >= 0 ? " " + fmtTemp(m.batTemp) : ""); ribSC[n++] = m.batPercent <= 15 ? K_BAD : ink();
             }
-            if (has(SHOW_BAT_POWER) && m.batPower >= 0) {
-                ribSL[n] = "功率"; ribSV[n] = fmtPower(av(SM_BAT_W, m.batPower)); ribSC[n++] = ink();
+            String br = batRateText(m);
+            if (!br.isEmpty()) {
+                ribSL[n] = m.charging ? "充电" : "耗电"; ribSV[n] = br; ribSC[n++] = ink();
+            }
+            if (has(SHOW_BAT_TIME) && m.batTimeMin >= 0) {
+                ribSL[n] = "续航"; ribSV[n] = fmtTime((int) m.batTimeMin); ribSC[n++] = ink();
             }
             if (has(SHOW_RAM)) {
-                ribSL[n] = "内存"; ribSV[n] = fmt1(av(SM_RAM_G, m.ramGib)) + "G"; ribSC[n++] = ink();
+                float ramG = av(SM_RAM_G, m.ramGib);
+                ribSL[n] = "内存"; ribSV[n] = fmt1(ramG) + "/" + fmt0(m.ramTotalGib) + "G"; ribSC[n++] = ink();
             }
             if (has(SHOW_VRAM) && m.vramGib >= 0) {
                 ribSL[n] = "显存"; ribSV[n] = fmt1(av(SM_VRAM, m.vramGib)) + "G"; ribSC[n++] = ink();
@@ -2996,7 +3077,7 @@ private final int[] cardSlot = new int[8];   // 触摸代码仍引用；新详�
             if (has(SHOW_GPU_TEMP) && m.gpuTemp >= 0) {
                 float v = av(SM_GPU_T, m.gpuTemp);
                 x = ribGap(c, x, base, any);
-                x = ribKV(c, x, base, "GPU", fmt1(v) + "\u00B0C", colByTemp(v));
+                x = ribKV(c, x, base, "GPU", fmtTemp(v), colByTemp(v));
                 any = true;
             }
             if (!anyData && !any) {
@@ -3110,8 +3191,8 @@ private final int[] cardSlot = new int[8];   // 触摸代码仍引用；新详�
                 if (has(SHOW_AVG_FPS) || has(SHOW_1PC_LOW) || has(SHOW_01PC_LOW)) {
                     sb.setLength(0);
                     if (has(SHOW_AVG_FPS)) sb.append("AVG ").append(fmt(t.avgFps)).append("  ");
-                    if (has(SHOW_1PC_LOW)) sb.append("1% ").append(fmt0(t.low1)).append("  ");
-                    if (has(SHOW_01PC_LOW)) sb.append("0.1% ").append(fmt0(t.low01));
+                    if (has(SHOW_1PC_LOW) && t.low1 > 0) sb.append("1% ").append(fmt0(t.low1)).append("  ");
+                    if (has(SHOW_01PC_LOW) && t.low01 > 0) sb.append("0.1% ").append(fmt0(t.low01));
                     y = drawVRow(canvas, y, "", sb.toString(), C_DIM, smallTextSize);
                 }
                 y = drawVRow(canvas, y, L("GPU"),
@@ -3131,8 +3212,8 @@ private final int[] cardSlot = new int[8];   // 触摸代码仍引用；新详�
                 }
                 y = drawVRow(canvas, y, L("BAT"),
                         m.batPercent + "% " +
-                        (m.batTemp >= 0 ? fmt1(m.batTemp) + "°C" : "-") + " " +
-                        (m.batPower >= 0 ? fmtPower(m.batPower) : "-") +
+                        (m.batTemp >= 0 ? fmtTemp(m.batTemp) : "-") +
+                        (batRateText(m).isEmpty() ? "" : " " + batRateText(m)) +
                         (has(SHOW_BAT_TIME) && m.batTimeMin >= 0 ? " " + fmtTime((int)m.batTimeMin) : ""), C_BAT);
                 if (has(SHOW_NETWORK) && m.netValid) {
                     y = drawVRow(canvas, y, L("NET"), fmt1(m.netDownKB) + "↓ " + fmt1(m.netUpKB) + "↑", C_DIM, smallTextSize);
@@ -3168,7 +3249,9 @@ private final int[] cardSlot = new int[8];   // 触摸代码仍引用；新详�
                     }
                 }
                 sb.setLength(0);
-                sb.append("AVG ").append(fmt(t.avgFps)).append("  1% ").append(fmt0(t.low1)).append("  0.1% ").append(fmt0(t.low01));
+                sb.append("AVG ").append(fmt(t.avgFps));
+                if (t.low1 > 0) sb.append("  1% ").append(fmt0(t.low1));
+                if (t.low01 > 0) sb.append("  0.1% ").append(fmt0(t.low01));
                 y = drawVRow(canvas, y, "", sb.toString(), C_DIM, smallTextSize);
 
                 // v3.5: GPU 动态颜色 + 仪表盘进度条
@@ -3204,8 +3287,8 @@ private final int[] cardSlot = new int[8];   // 触摸代码仍引用；新详�
 
                 y = drawVRow(canvas, y, L("BAT"),
                         m.batPercent + "% " +
-                        (m.batTemp >= 0 ? fmt1(m.batTemp) + "°C" : "-") + " " +
-                        (m.batPower >= 0 ? fmtPower(m.batPower) : "-") +
+                        (m.batTemp >= 0 ? fmtTemp(m.batTemp) : "-") +
+                        (batRateText(m).isEmpty() ? "" : " " + batRateText(m)) +
                         (m.batTimeMin >= 0 ? " " + fmtTime((int)m.batTimeMin) : ""), C_BAT);
                 if (m.netValid) y = drawVRow(canvas, y, L("NET"), fmt1(m.netDownKB) + "↓ " + fmt1(m.netUpKB) + "↑", C_DIM, smallTextSize);
                 // v3.6: 热节流状态（>0 时红色显示）
@@ -3491,7 +3574,7 @@ private final int[] cardSlot = new int[8];   // 触摸代码仍引用；新详�
 
     // ==================== 帧追踪器 ====================
     private static final class FrameTracker {
-        private static final int WINDOW = 240;
+        private static final int WINDOW = 1000;
         private final double[] frameTimes = new double[WINDOW];
         // v4.1: 统计节流 + 复用排序缓冲（原来每帧都 new double[] + Arrays.sort，高帧率下 HUD 自己在制造卡顿）
         private final double[] sortBuf = new double[WINDOW];
@@ -3581,17 +3664,20 @@ private final int[] cardSlot = new int[8];   // 触摸代码仍引用；新详�
         }
 
         private void calcStats() {
-            if (ftCount < 2) { avgFps = fps; low1 = fps; low01 = fps; return; }
+            if (ftCount < 2) { avgFps = fps; low1 = -1; low01 = -1; return; }
             double[] sorted = sortBuf;
             System.arraycopy(frameTimes, 0, sorted, 0, ftCount);
             Arrays.sort(sorted, 0, ftCount);
             double sum = 0;
             for (int i = 0; i < ftCount; i++) sum += sorted[i];
             avgFps = 1000.0 / (sum / ftCount);
+            // v4.4: 分位要有样本量才成立。1% 至少 120 帧（≈2s@60），0.1% 至少 900 帧。
+            // 原来窗口 240 帧时 0.1% 只等于 0.24 帧，两个分位落在同一两帧上，
+            // 于是出现「1% 21 / 0.1% 20」这种自相矛盾的读数——宁可不显示，也不给假精度。
             int p1 = Math.max(0, (int)(ftCount * 0.99));
             int p01 = Math.max(0, (int)(ftCount * 0.999));
-            low1 = 1000.0 / sorted[Math.min(p1, ftCount - 1)];
-            low01 = 1000.0 / sorted[Math.min(p01, ftCount - 1)];
+            low1 = ftCount >= 120 ? 1000.0 / sorted[Math.min(p1, ftCount - 1)] : -1;
+            low01 = ftCount >= 900 ? 1000.0 / sorted[Math.min(p01, ftCount - 1)] : -1;
         }
     }
 
@@ -3661,9 +3747,9 @@ private final int[] cardSlot = new int[8];   // 触摸代码仍引用；新详�
             if (sDxVersion.isEmpty() && dxApi != null) sDxVersion = dxApi;
             if (sResolution.isEmpty() && sView != null) {
                 try {
+                    // 只存容器/屏幕像素尺寸；刷新率不是分辨率的一部分，另由 SHOW_REFRESH_RATE 单独输出
                     DisplayMetrics dm = sView.getResources().getDisplayMetrics();
-                    float hz = sView.getDisplay() != null ? sView.getDisplay().getRefreshRate() : 60f;
-                    sResolution = dm.widthPixels + "x" + dm.heightPixels + "@" + Math.round(hz);
+                    sResolution = dm.widthPixels + "x" + dm.heightPixels;
                 } catch (Throwable ignored) { }
             }
             if (!sPidHostSet && sTargetPid <= 0 && bestPid > 0) {
@@ -3772,6 +3858,13 @@ private final int[] cardSlot = new int[8];   // 触摸代码仍引用；新详�
         float ramGib = 0, ramPercent = 0, swapGib = -1, ramTotalGib = 0;
         int batPercent = 0, batTemp = -1;
         float batPower = -1, batTimeMin = -1;
+        // 放电速率（%/h，正=放电，负=充电）：CURRENT_NOW 在部分机型只是估算值、精度差，
+        // 换算出的瓦数既不准也不代表整机功耗。改用「电量随时间的实际变化」推，窗口不够就留空。
+        float batRatePctH = -1;
+        /** cpuLoad 的来源：1=全核频率比（整机近似），2=进程占用（已按核数归一），0=无 */
+        int cpuScope = 0;
+        /** 进程占用（/proc/&lt;pid&gt;/stat 差分，已按核心数归一成占整机百分比），和 cpuLoad 分开存，互不覆盖 */
+        float procLoad = -1;
         float netDownKB = 0, netUpKB = 0;
         boolean netValid = false;
         private long lastNetRx = 0, lastNetTx = 0, lastNetTime = 0;
@@ -3803,12 +3896,19 @@ private final int[] cardSlot = new int[8];   // 触摸代码仍引用；新详�
         private int batPowerRingIdx = 0, batPowerRingCount = 0;
         private long batPowerMissingAt = 0;
         private boolean prevCharging = false;
+        // 电量采样历史：30s 一点、20 点，最长 10 分钟窗口
+        private final long[] batHistMs = new long[20];
+        private final int[] batHistPct = new int[20];
+        private int batHistIdx = 0, batHistCount = 0;
+        private long batHistLastMs = 0;
+        private float emaBatRate = -1;
+        private boolean rateCharging = false;
 
         // v3.8: 数据源自检状态（0=正常, 1=部分可用, 2=不可用）
         private static final String[] SELF_CHECK_NAMES = {
             "GPU负载", "GPU温度", "GPU频率", "VRAM",
             "CPU负载", "CPU温度", "CPU频率", "内存",
-            "电池", "功耗", "热节流", "磁盘IO", "网络"
+            "电池", "电池速率", "热节流", "磁盘IO", "网络"
         };
         private final int[] selfCheckStatus = new int[SELF_CHECK_NAMES.length];
         private final String[] selfCheckValue = new String[SELF_CHECK_NAMES.length];
@@ -3834,8 +3934,9 @@ private final int[] cardSlot = new int[8];   // 触摸代码仍引用；新详�
             selfCheckValue[i] = ramPercent + "%"; i++;
             selfCheckStatus[i] = batPercent > 0 ? 0 : 2;
             selfCheckValue[i] = batPercent + "%"; i++;
-            selfCheckStatus[i] = batPower >= 0 ? 0 : 1;
-            selfCheckValue[i] = batPower >= 0 ? fmtPower(batPower) : "N/A"; i++;
+            boolean rateOk = charging || Math.abs(batRatePctH) >= 0.2f;
+            selfCheckStatus[i] = rateOk ? 0 : 1;
+            selfCheckValue[i] = charging ? "充电中" : (rateOk ? fmt1(batRatePctH) + "%/h" : "N/A"); i++;
             selfCheckStatus[i] = 0;
             selfCheckValue[i] = THERMAL_LABELS[thermalStatus]; i++;
             selfCheckStatus[i] = diskReadKBs >= 0 ? 0 : 1;
@@ -3861,12 +3962,16 @@ private final int[] cardSlot = new int[8];   // 触摸代码仍引用；新详�
 
         SystemMetrics(Context ctx) {
             this.context = ctx;
-            new Thread(() -> {
-                for (int i = 0; i < coreCount; i++) {
-                    long max = readLong("/sys/devices/system/cpu/cpu" + i + "/cpufreq/cpuinfo_max_freq");
-                    maxCoreClock[i] = max > 0 ? (int)(max / 1000) : 2800;
+            // 显式 Runnable：ecj/-source 1.8 下对无参 lambda 的构造器推断偶发报 "constructor undefined"，
+            // 换成匿名类后本地校验稳定复现通过（同一份代码连跑多次不再忽绿忽红）
+            new Thread(new Runnable() {
+                @Override public void run() {
+                    for (int i = 0; i < coreCount; i++) {
+                        long max = readLong("/sys/devices/system/cpu/cpu" + i + "/cpufreq/cpuinfo_max_freq");
+                        maxCoreClock[i] = max > 0 ? (int)(max / 1000) : 2800;
+                    }
+                    maxClockReady = true;
                 }
-                maxClockReady = true;
             }).start();
             try {
                 WindowManager wm = (WindowManager) ctx.getSystemService(Context.WINDOW_SERVICE);
@@ -3938,10 +4043,14 @@ private final int[] cardSlot = new int[8];   // 触摸代码仍引用；新详�
             private static Integer cpuRank(String type) {
                 if (nonDie(type)) return null;
                 if (type.contains("cpu-silicon")) return 0;
-                if (type.contains("cpu-0")) return 1;
+                // cpuss-* 是 CPU 子系统代表温区（高通命名）。必须排在下面通用 "cpu" 之前，
+                // 否则会被 cpu-0-* 抢走——那是 cluster0 小核组，不是整颗 CPU 的温度。
+                if (type.contains("cpuss")) return 1;
                 if (type.contains("cputop")) return 4;   // 要先于通用 "cpu"，否则被 2 档截走
                 if (type.contains("s5p-tmu")) return 3;
-                // cpuss / mtktscpu 都含 "cpu"，一并走这一档
+                if (type.contains("cpu-1-")) return 2;   // 高通命名：cluster1 = 大核/超大核组
+                if (type.contains("cpu-0-")) return 3;   // cluster0 = 小核组
+                // mtktscpu 等其余含 "cpu" 的，一并走这一档
                 if (type.contains("cpu") && !type.contains("gpu")) return 2;
                 if (type.contains("tsens")) return 5;
                 if (type.contains("cluster")) return 6;
@@ -4033,6 +4142,10 @@ private final int[] cardSlot = new int[8];   // 触摸代码仍引用；新详�
             private static String cpuZone, gpuZone;
 
             static int readCpuTemp() {
+                // 同族多点取最热：cpuss-0..3 是同一颗 CPU 的多个探测点，只取排在最前的一个
+                // 等于随机挑一个偏凉的点，实测同组能差 5~7°C。
+                int fam = familyMaxTemp("cpuss");
+                if (fam > 0) { cpuZone = null; return fam; }
                 int c = readOneTemp(cpuZone);
                 if (c > 0) return c;
                 for (String p : cpuTempPaths()) {
@@ -4043,6 +4156,16 @@ private final int[] cardSlot = new int[8];   // 触摸代码仍引用；新详�
             }
 
             static int readGpuTemp() {
+                // 驱动直读节点单点即代表值，优先
+                int fam = familyMaxTemp("gpuss");
+                if (fam > 0) { gpuZone = null; return fam; }
+                for (String p : new String[] {
+                        "/sys/class/kgsl/kgsl-3d0/temp",
+                        "/sys/class/kgsl/kgsl-3d0/devfreq/temp",
+                        "/sys/class/misc/mali0/device/temp" }) {
+                    int d = readOneTemp(p);
+                    if (d > 0) { gpuZone = p; return d; }
+                }
                 int c = readOneTemp(gpuZone);
                 if (c > 0) return c;
                 for (String p : gpuTempPaths()) {
@@ -4050,6 +4173,17 @@ private final int[] cardSlot = new int[8];   // 触摸代码仍引用；新详�
                     if (c > 0) { gpuZone = p; return c; }
                 }
                 return -1;
+            }
+
+            /** 同一族温区（gpuss-* / cpuss-*）取最高值，代表该部件最热点 */
+            private static int familyMaxTemp(String family) {
+                int max = -1;
+                for (String[] z : zones()) {
+                    if (!z[0].startsWith(family)) continue;
+                    int c = readOneTemp(z[1]);
+                    if (c > max) max = c;
+                }
+                return max;
             }
 
             private static int readOneTemp(String p) {
@@ -4144,16 +4278,20 @@ private final int[] cardSlot = new int[8];   // 触摸代码仍引用；新详�
                                 long busy = -1, total = -1;
                                 try { busy = Long.parseLong(parts[0]); total = Long.parseLong(parts[1]); } catch (Exception ignored) { }
                                 if (busy >= 0 && total >= 0) {
-                                    // gpubusy 累计毫秒：相邻两拍的增量才有意义（整段均值不是当前占用）
+                                    // gpubusy 两列：多数机型是单调累计毫秒，相邻两拍增量才是当前占用。
+                                    // 但部分高通 kgsl（实测 iQOO Neo9）给的是滚动窗口计数，busy/total 会
+                                    // 双向跳变，增量算出负数。这种情况下退回驱动给的窗口比例本身，
+                                    // 仍是内核真实统计，只是时间窗不同，不做任何换算或补值。
                                     if (total <= 0) { if (p.equals(gpuDeltaPath)) gpuDeltaPath = null; continue; }
+                                    int snap = (int) Math.max(0, Math.min(100, busy * 100 / total));
                                     if (p.equals(gpuDeltaPath)) {
                                         long db = busy - gpuPrevBusy, dt = total - gpuPrevTotal;
                                         gpuPrevBusy = busy; gpuPrevTotal = total;
                                         if (dt > 0 && db >= 0 && db <= dt) return (int)(100 * db / dt);
-                                        continue;
+                                        return snap;
                                     }
                                     gpuDeltaPath = p; gpuPrevBusy = busy; gpuPrevTotal = total;
-                                    continue; // 第一拍只记基线
+                                    return snap; // 首拍直接用窗口比例，不空等一拍
                                 }
                             }
                             // GED loading/block/idle 这类多列：第一列就是占用百分比
@@ -4456,6 +4594,42 @@ private final int[] cardSlot = new int[8];   // 触摸代码仍引用；新详�
             } finally {
                 if (r != null) try { r.close(); } catch (Exception ignored) { }
             }
+            if (!coreLoadValid) readCoreCtl();
+        }
+
+        // v4.4: Android 10+ 起 /proc/stat 对普通应用关闭（实测 iQOO Neo9 报 Permission denied），
+        // 改读高通 core_ctl 的 global_state——逐核 Busy% 由内核自己统计，不是我们换算出来的。
+        // paused / offline 的核不参与平均：这台机器常态有 3~4 个核被下线，算进去会把整机负载
+        // 静默拉低一半（实测全 8 核均值 18.5%，只算在线核 37%）。
+        private void readCoreCtl() {
+            String text = readAllText("/sys/devices/system/cpu/cpu0/core_ctl/global_state");
+            if (text == null) return;
+            String[] blocks = text.split("(?=CPU\\d+)");
+            int sum = 0, counted = 0;
+            boolean any = false;
+            java.util.regex.Pattern pIdx = java.util.regex.Pattern.compile("^CPU(\\d+)");
+            java.util.regex.Pattern pBusy = java.util.regex.Pattern.compile("Busy%:\\s*(\\d+)");
+            java.util.regex.Pattern pOff = java.util.regex.Pattern.compile("Online:\\s*0");
+            java.util.regex.Pattern pPause = java.util.regex.Pattern.compile("Paused:\\s*1");
+            for (String b : blocks) {
+                if (!b.startsWith("CPU")) continue;
+                java.util.regex.Matcher mi = pIdx.matcher(b);
+                if (!mi.find()) continue;
+                int idx;
+                try { idx = Integer.parseInt(mi.group(1)); } catch (Exception e) { continue; }
+                java.util.regex.Matcher mb = pBusy.matcher(b);
+                if (!mb.find()) continue;
+                int busy;
+                try { busy = Integer.parseInt(mb.group(1)); } catch (Exception e) { continue; }
+                busy = Math.max(0, Math.min(100, busy));
+                boolean idleCore = pOff.matcher(b).find() || pPause.matcher(b).find();
+                if (idx >= 0 && idx < coreLoad.length) coreLoad[idx] = idleCore ? 0 : busy;
+                if (!idleCore) { sum += busy; counted++; }
+                any = true;
+            }
+            if (!any) return;
+            coreLoadValid = true;
+            if (counted > 0) sysCpuLoad = Math.max(0, Math.min(100, sum / counted));
         }
 
         /** 目标进程常驻内存（statm 的 resident 页数），没有目标 pid 就不显示 */
@@ -4478,7 +4652,11 @@ private final int[] cardSlot = new int[8];   // 触摸代码仍引用；新详�
         // v4.0: CPU 负载改进程口径——/proc/<pid>/stat 的 utime+stime 对墙钟差值，
         // 默认自身进程，setTargetPid() 可指定游戏子进程；多线程进程占比截断到 0-100 显示。
         private void readCpuLoad() {
-            if (readProcessCpuLoad()) return;
+            // 口径顺序对齐生态（Ludashi/GameNative）：系统负载 > 全核频率比（整机近似）> 进程占用。
+            // 进程占用必须按核心数归一，否则多线程进程单核打满就会显示 100%，被读成整机满载。
+            cpuScope = 0;
+            // 进程占用先算并存进 procLoad（独立字段），它不会再顶掉 cpuLoad；sysCpuLoad 可读时两者并列展示
+            if (readProcessCpuLoad()) { cpuScope = 2; cpuLoad = Math.round(procLoad); return; }
             if (maxClockReady) {
                 int sum = 0, counted = 0;
                 for (int i = 0; i < coreCount; i++) {
@@ -4489,6 +4667,7 @@ private final int[] cardSlot = new int[8];   // 触摸代码仍引用；新详�
                 }
                 if (counted > 0) {
                     cpuLoad = Math.min(100, sum / counted);
+                    cpuScope = 1;
                     return;
                 }
             }
@@ -4521,8 +4700,10 @@ private final int[] cardSlot = new int[8];   // 触摸代码仍引用；新详�
                 long nowMs = System.currentTimeMillis();
                 if (prevProcCpuTicks >= 0 && ticks >= prevProcCpuTicks && nowMs > prevProcWallMs) {
                     // 1 tick = 10ms：占比% = dTicks*10 / dMs * 100 = dTicks*1000 / dMs
-                    double pct = (ticks - prevProcCpuTicks) * 1000.0 / (nowMs - prevProcWallMs);
-                    cpuLoad = (int) Math.max(0, Math.min(100, Math.round(pct)));
+                    // 再除核心数：口径从「占单核」换成「占整机」，和系统负载/MangoHud 对齐
+                    int nc = Math.max(1, coreCount);
+                    double pct = (ticks - prevProcCpuTicks) * 1000.0 / (nowMs - prevProcWallMs) / nc;
+                    procLoad = (int) Math.max(0, Math.min(100, Math.round(pct)));
                     prevProcCpuTicks = ticks;
                     prevProcWallMs = nowMs;
                     return true;
@@ -4658,22 +4839,58 @@ private final int[] cardSlot = new int[8];   // 触摸代码仍引用；新详�
                     charging = status == BatteryManager.BATTERY_STATUS_CHARGING
                             || status == BatteryManager.BATTERY_STATUS_FULL;
                     updateBatPower(readBatteryPowerW(voltage));
-                    // 剩余时间要有真实容量才算；拿不到容量就留空，不拿电量刻度当容量编一个数
-                    float capacityWh = charging ? -1 : batteryCapacityWh(voltage);
-                    if (capacityWh > 0 && batPower > 0.05f && batPercent < 100) {
-                        float remainingWh = capacityWh * batPercent / 100f;
-                        int estMin = (int)(remainingWh / batPower * 60);
-                        if (estMin > 0 && estMin < 24 * 60) {
-                            if (batTimeMin < 0) batTimeMin = estMin;
-                            else batTimeMin = batTimeMin * 0.6f + estMin * 0.4f;
-                        } else {
-                            batTimeMin = -1;
-                        }
+                    updateBatRate(batPercent);
+                    // 剩余时间改由放电速率推：CURRENT_NOW 换算的功率在部分机型只是估算值，
+                    // 拿它算续航会把误差放大。采样窗口不足时留空，不填假设值。
+                    if (!charging && batRatePctH > 0.2f && batPercent > 0) {
+                        int estMin = (int)(batPercent / batRatePctH * 60f);
+                        batTimeMin = (estMin > 0 && estMin < 24 * 60) ? estMin : -1;
                     } else {
                         batTimeMin = -1;
                     }
                 }
             } catch (Exception e) { /* ignore */ }
+        }
+
+        /**
+         * 放电速率：每 30s 记一次电量，用最老样本和当前值算 %/h。
+         * 至少跨 2 分钟、且电量确实变过才出值——整数百分比在短窗口下会把噪声放大成几十个百分点。
+         * 充电时返回负值（充入速率），同样有意义。
+         */
+        private void updateBatRate(int pct) {
+            if (pct <= 0) { batRatePctH = -1; return; }
+            // 充电中不采样：满电后环形里还压着 99% 的旧样本，会一直算出假充电速率（曾出现 100% 显示 +1.0%/h）
+            if (charging) {
+                if (!rateCharging) { rateCharging = true; batHistCount = 0; emaBatRate = -1; batHistLastMs = 0; }
+                batRatePctH = -1;
+                return;
+            }
+            if (rateCharging) {
+                // 刚拔掉电源：旧样本方向反了，清空重记
+                rateCharging = false;
+                batHistCount = 0;
+                emaBatRate = -1;
+                batHistLastMs = 0;
+                batRatePctH = -1;
+            }
+            long now = SystemClock.uptimeMillis();
+            if (batHistCount == 0 || now - batHistLastMs >= 30000) {
+                batHistMs[batHistIdx] = now;
+                batHistPct[batHistIdx] = pct;
+                batHistIdx = (batHistIdx + 1) % batHistMs.length;
+                if (batHistCount < batHistMs.length) batHistCount++;
+                batHistLastMs = now;
+            }
+            if (batHistCount < 2) { batRatePctH = -1; return; }
+            int oldest = (batHistIdx - batHistCount + batHistMs.length) % batHistMs.length;
+            long dt = now - batHistMs[oldest];
+            int drop = batHistPct[oldest] - pct;
+            if (dt < 120000 || drop == 0) { batRatePctH = -1; return; }
+            float rate = drop * 3600000f / dt;
+            // 充放电切换会让旧样本反向，阶跃幅度大会被 EMA 拖住，这里先重置
+            if (emaBatRate < 0 || Math.abs(rate - emaBatRate) > 30f) emaBatRate = rate;
+            else emaBatRate = emaBatRate * 0.7f + rate * 0.3f;
+            batRatePctH = emaBatRate;
         }
 
         /** v4.1: 功耗先 5 点中值滤波去掉单次毛刺，再 0.65/0.35 EMA；充放电状态切换或读不到时重新起算 */
@@ -4928,6 +5145,25 @@ private final int[] cardSlot = new int[8];   // 触摸代码仍引用；新详�
                 br.close();
                 return line;
             } catch (Exception e) { return null; }
+        }
+
+        /** 整文件读成字符串；core_ctl/global_state 这类多行状态节点要用 */
+        private static String readAllText(String path) {
+            BufferedReader br = null;
+            try {
+                br = new BufferedReader(new FileReader(path), 2048);
+                StringBuilder sb = new StringBuilder(1024);
+                String line;
+                while ((line = br.readLine()) != null) {
+                    sb.append(line).append('\n');
+                    if (sb.length() > 65536) break; // 防御：异常节点不要无限读
+                }
+                return sb.length() == 0 ? null : sb.toString();
+            } catch (Exception e) {
+                return null;
+            } finally {
+                if (br != null) try { br.close(); } catch (Exception ignored) { }
+            }
         }
 
         private static long readLong(String path) {
