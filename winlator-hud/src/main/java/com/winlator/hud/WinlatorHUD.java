@@ -1185,6 +1185,7 @@ public final class WinlatorHUD {
                 if (form == FORM_RIBBON && ribbonNeedW > 0) fw = Math.min(ribbonNeedW, parentW());
                 if (form == FORM_HANDHELD && gaugeNeedH > 0) fh = gaugeNeedH;
                 if (form == FORM_DRAWER) {
+                    if (drawerNeedH > 0) fh = drawerNeedH;
                     int av = availableH();
                     if (av > 0 && fh > av) fh = av;
                 }
@@ -1382,6 +1383,12 @@ public final class WinlatorHUD {
                 drawLockBadge(canvas, getWidth(), getHeight());
                 if (form == FORM_RIBBON && ribbonNeedW > 0 && Math.abs(ribbonNeedW * hudScale - getWidth()) > 1.5f) postRelayout();
                 if (form == FORM_HANDHELD && gaugeNeedH > 0 && Math.abs(gaugeNeedH * hudScale - getHeight()) > 1.5f) postRelayout();
+                if (form == FORM_DRAWER && drawerNeedH > 0) {
+                    float targetH = drawerNeedH;
+                    int avH = availableH();
+                    if (avH > 0 && targetH > avH) targetH = avH;
+                    if (Math.abs(targetH * hudScale - getHeight()) > 1.5f) postRelayout();
+                }
                 return;
             }
             SystemMetrics m = sMetrics;
@@ -1624,86 +1631,330 @@ public final class WinlatorHUD {
         private final float[] cardDY = new float[8];
         private int dragCard = -1;
 
+private final int[] cardSlot = new int[8];   // 触摸代码仍引用；新详情面板无卡片，不再填充
+
+        // ==================== v4.2 设计令牌 ====================
+        // 三档字阶 / 8dp 节奏 / 一个主色 + 阈值色；数值默认白，只有越阈值才变色
+        private int tLabel, tSmall, tBody, tMid, tBig, tHero;
+        private boolean tokensReady = false;
+
+        private void ensureTokens() {
+            if (tokensReady) return;
+            tokensReady = true;
+            tLabel = sp(9);
+            tSmall = sp(10);
+            tBody = sp(13);
+            tMid = sp(15);
+            tBig = sp(24);
+            tHero = sp(40);
+        }
+
+        private static final int K_GOOD = 0xFF3DD68C;
+        private static final int K_WARN = 0xFFFFC857;
+        private static final int K_BAD  = 0xFFFF5A5F;
+
+        private static int withAlpha(int color, float a) {
+            int aa = (int) (((color >>> 24) & 0xFF) * Math.max(0f, Math.min(1f, a)));
+            return (aa << 24) | (color & 0xFFFFFF);
+        }
+
+        private int accent() {
+            if (skin == SKIN_NEON) return 0xFF4ADE80;
+            if (skin == SKIN_MONO) return 0xFF9FB3C8;
+            if (sTheme == THEME_GREEN) return 0xFF35D0BA;
+            if (sTheme == THEME_AMBER) return 0xFFFFB74D;
+            return 0xFF56CCF2;
+        }
+        private int ink() { return skin == SKIN_MONO ? 0xFFE6EDF3 : 0xFFFFFFFF; }
+        private int inkDim() { return skin == SKIN_MONO ? 0xFF8B95A5 : 0xB3FFFFFF; }
+        private int inkFaint() { return skin == SKIN_MONO ? 0xFF5C6773 : 0x66FFFFFF; }
+
+        private int colByFps(float fps) { return fps >= 60f ? K_GOOD : (fps >= 30f ? K_WARN : K_BAD); }
+        private int colByLoad(float load) { return load >= 85f ? K_BAD : (load >= 60f ? K_WARN : ink()); }
+        private int colByTemp(float temp) { return temp >= 80f ? K_BAD : (temp >= 60f ? K_WARN : ink()); }
+        private int barByLoad(float pct) { return pct >= 85f ? K_BAD : (pct >= 60f ? K_WARN : accent()); }
+
+        // ==================== v4.2 逐帧插值 ====================
+        private static final int SM_N = 56;
+        private static final int SM_FPS = 0, SM_FT = 1, SM_GPU_T = 2, SM_GPU_L = 3, SM_CPU_L = 4,
+                SM_RAM_G = 6, SM_RAM_P = 7, SM_SWAP = 8, SM_BAT_W = 9, SM_AVG = 10, SM_L1 = 11, SM_L01 = 12,
+                SM_CPU_T = 5, SM_VRAM = 13, SM_HIST = 20; // 20..29：帧时间直方图 10 个 bin
+        private static final class Sm { float cur; boolean init; long stamp = -1; }
+        private long smoothStamp = 0;
+        private final Sm[] sm = new Sm[SM_N];
+        private float animDtMs = 16f;
+        private float sv(int i, float target) {
+            Sm s = sm[i];
+            if (s == null) { s = new Sm(); sm[i] = s; }
+            if (!s.init) { s.cur = target; s.init = true; s.stamp = smoothStamp; return target; }
+            if (s.stamp == smoothStamp) return s.cur;
+            s.stamp = smoothStamp;
+            float k = 1f - (float) Math.exp(-animDtMs / 140f);
+            s.cur += (target - s.cur) * k;
+            if (Math.abs(target - s.cur) < 0.004f * Math.max(1f, Math.abs(target))) s.cur = target;
+            return s.cur;
+        }
+        private void resetSmooth() {
+            for (int i = 0; i < sm.length; i++) if (sm[i] != null) sm[i].init = false;
+        }
+        /** 同帧内多次取同一槽位返回同一插值结果（每帧只推进一次） */
+        private float av(int i, float target) { return sv(i, target); }
+
+        private float animShift = 0f, animAlpha = 1f;
+        private long formAnimStart = 0;
+        private long lastFrameMs = 0;
+        private float ribbonAnim = 0f;
+        private boolean frameLoopOn = false;
+
+        private final Runnable frameTick = new Runnable() {
+            @Override public void run() {
+                if (!frameLoopOn) return;
+                if (!isAttachedToWindow()) { frameLoopOn = false; return; }
+                if (form >= 0 && isShown()) {
+                    stepAnimations();
+                    invalidate();
+                }
+                postOnAnimation(this);
+            }
+        };
+
+        private void updateFrameLoop() {
+            boolean want = form >= 0;
+            if (want && !frameLoopOn) { frameLoopOn = true; removeCallbacks(frameTick); postOnAnimation(frameTick); }
+            else if (!want) { frameLoopOn = false; removeCallbacks(frameTick); }
+        }
+
+        private void stepAnimations() {
+            long now = SystemClock.uptimeMillis();
+            if (lastFrameMs == 0) lastFrameMs = now - 16;
+            animDtMs = Math.max(4f, Math.min(48f, (float) (now - lastFrameMs)));
+            lastFrameMs = now;
+            smoothStamp++;
+            if (formAnimStart != 0) {
+                float tt = (now - formAnimStart) / 200f;
+                if (tt >= 1f) {
+                    formAnimStart = 0; animAlpha = 1f; animShift = 0f;
+                    setAlpha(1f);
+                } else {
+                    float e = 1f - (1f - tt) * (1f - tt) * (1f - tt);
+                    animAlpha = e;
+                    animShift = (1f - e) * 12 * dp;
+                    setAlpha(Math.max(0.05f, e));
+                }
+            }
+            float target = ribbonExpanded ? 1f : 0f;
+            if (Math.abs(target - ribbonAnim) > 0.002f) {
+                ribbonAnim += (target - ribbonAnim) * (1f - (float) Math.exp(-animDtMs / 90f));
+                if (Math.abs(target - ribbonAnim) <= 0.002f) ribbonAnim = target;
+                if (form == FORM_RIBBON) requestLayout();
+            }
+        }
+
+        @Override protected void onAttachedToWindow() {
+            super.onAttachedToWindow();
+            frameLoopOn = false;
+            lastFrameMs = 0;
+            updateFrameLoop();
+        }
+        @Override protected void onDetachedFromWindow() {
+            frameLoopOn = false;
+            removeCallbacks(frameTick);
+            super.onDetachedFromWindow();
+        }
+
         void setForm(int f) {
             this.form = (f >= FORM_HANDHELD && f <= FORM_RIBBON) ? f : -1;
             resetWidthHold();
-            requestLayout(); invalidate();
+            resetSmooth();
+            gaugeNeedH = 0;
+            drawerNeedH = 0;
+            railMeasure = false;
+            ribMeasure = false;
+            if (this.form >= 0) {
+                formAnimStart = SystemClock.uptimeMillis();
+                animAlpha = 0f;
+                animShift = 12 * dp;
+                if (this.form == FORM_RIBBON) ribbonAnim = ribbonExpanded ? 1f : 0f;
+            } else {
+                formAnimStart = 0; animAlpha = 1f; animShift = 0f;
+                setAlpha(1f);
+            }
+            updateFrameLoop();
+            requestLayout();
+            invalidate();
         }
 
         void setRibbonExpanded(boolean b) { this.ribbonExpanded = b; resetWidthHold(); requestLayout(); invalidate(); }
 
         private int[] formSize() {
             switch (form) {
-                case FORM_HANDHELD: return new int[] { (int)(400 * dp), (int)(208 * dp) };
-                case FORM_DRAWER:   return new int[] { (int)(216 * dp), (int)(436 * dp) };
-                case FORM_CANVAS:   return new int[] { (int)(472 * dp), (int)(224 * dp) };
-                case FORM_RIBBON:   return new int[] { (int)(660 * dp), (int)((ribbonExpanded ? 36 : 20) * dp) };
+                case FORM_HANDHELD: return new int[] { (int)(300 * dp), (int)(134 * dp) };
+                case FORM_DRAWER:   return new int[] { (int)(240 * dp), (int)(300 * dp) };
+                case FORM_CANVAS:   return new int[] { (int)(560 * dp), (int)(264 * dp) };
+                case FORM_RIBBON:   return new int[] { (int)(600 * dp), (int)((24 + 18 * ribbonAnim) * dp) };
             }
             return new int[] { 400, (int)(40 * dp) };
         }
 
-        private void formText(Canvas c, String s, float x, float y, int size, int color) {
-            paint.setTypeface(tfMonoBold);
+        // ==================== v4.2 绘制helper ====================
+
+        private void text(Canvas c, String s, float x, float y, int size, int color, boolean bold) {
+            paint.setTypeface(bold ? tfMonoBold : tfMono);
             paint.setTextSize(size);
-            paint.setColor(skinValueColor(color));
-            if (glowEnabled && bgAlpha < 0x4D) {
-                paint.setShadowLayer(bgAlpha < 0x1A ? 3 * dp : 2 * dp, 0, 0, 0x99000000);
-            }
+            paint.setColor(color);
+            paint.clearShadowLayer();
+            if (glowEnabled && bgAlpha < 0x4D) paint.setShadowLayer(bgAlpha < 0x1A ? 3 * dp : 2 * dp, 0, 0, 0x99000000);
             c.drawText(s, x, y, paint);
             paint.clearShadowLayer();
         }
-
-        private void formLabel(Canvas c, String s, float x, float y, int size) {
-            paint.setTypeface(tfMono);
+        private float textW2(String s, int size, boolean bold) {
+            paint.setTypeface(bold ? tfMonoBold : tfMono);
             paint.setTextSize(size);
-            paint.setColor(skinLabelColor());
-            if (glowEnabled && bgAlpha < 0x4D) {
-                paint.setShadowLayer(bgAlpha < 0x1A ? 3 * dp : 2 * dp, 0, 0, 0x99000000);
-            }
-            c.drawText(s, x, y, paint);
-            paint.clearShadowLayer();
+            return paint.measureText(s);
         }
-
+        private void rightText(Canvas c, String s, float right, float y, int size, int color, boolean bold) {
+            text(c, s, right - textW2(s, size, bold), y, size, color, bold);
+        }
         /** 值太长就截断加省略号，避免压到标签上 */
         private String fitText(String s, float maxW, int size) {
             if (s == null || s.isEmpty()) return "-";
-            if (textW(s, size) <= maxW) return s;
+            if (textW2(s, size, false) <= maxW) return s;
             String cut = s;
-            while (cut.length() > 1 && textW(cut + "\u2026", size) > maxW) cut = cut.substring(0, cut.length() - 1);
+            while (cut.length() > 1 && textW2(cut + "\u2026", size, false) > maxW) cut = cut.substring(0, cut.length() - 1);
             return cut + "\u2026";
         }
-
         /** 帧数：上万以后缩成 12.3k，省格子 */
         private String shortNum(long v) {
             if (v < 10000) return String.valueOf(v);
             return fmt1(v / 1000f) + "k";
         }
-
-        private float textW(String s, int size) {
-            paint.setTypeface(tfMono);
-            paint.setTextSize(size);
-            return paint.measureText(s);
-        }
-
-        private void drawForm(Canvas canvas, SystemMetrics m, FrameTracker t, int w, int h) {
-            canvas.save();
-            canvas.scale(hudScale, hudScale);
-            float nw = w / hudScale, nh = h / hudScale;
-            if (form == FORM_RIBBON) {
-                drawRibbonForm(canvas, m, t, nw);
-            } else {
-                if (form != FORM_CANVAS) {
-                    bgRect.set(0, 0, nw, nh);
-                    drawPanelBg(canvas, nw, nh);
-                }
-                canvas.translate(pad, pad);
-                if (form == FORM_HANDHELD) drawGaugeForm(canvas, m, t);
-                else if (form == FORM_DRAWER) drawDrawerForm(canvas, m, t, nh - pad * 2);
-                else drawCanvasForm(canvas, m, t);
+        private void hairBar(Canvas c, float x, float y, float w, float h, float frac, int color) {
+            float rr = h / 2f;
+            bgPaint.setColor(0x1FFFFFFF);
+            c.drawRoundRect(new RectF(x, y, x + w, y + h), rr, rr, bgPaint);
+            float f = Math.max(0f, Math.min(1f, frac));
+            if (f > 0.004f) {
+                bgPaint.setColor(color);
+                c.drawRoundRect(new RectF(x, y, x + Math.max(h, w * f), y + h), rr, rr, bgPaint);
             }
-            canvas.restore();
+        }
+        private void rowKV(Canvas c, float x0, float xr, float base, String label, String value, int valueColor) {
+            text(c, label, x0, base, tSmall, inkDim(), false);
+            rightText(c, value, xr, base, tBody, valueColor, true);
         }
 
+        // ==================== v4.2 背景：scrim 渐变 ====================
+        private LinearGradient scrimGrad;
+        private int scrimKind = -1, scrimAlpha = -1;
+        private float scrimW = -1, scrimH = -1;
+
+        private LinearGradient scrimGrad(int kind, float w, float h) {
+            if (scrimGrad != null && scrimKind == kind && scrimAlpha == bgAlpha && Math.abs(scrimW - w) < 1f && Math.abs(scrimH - h) < 1f) return scrimGrad;
+            int rgb = 0x0B1119;
+            int a = Math.max(0, Math.min(255, bgAlpha));
+            if (kind == 1) {
+                scrimGrad = new LinearGradient(0, 0, w, h * 1.05f,
+                        new int[] { (a << 24) | rgb, (((int) (a * 0.62f)) << 24) | rgb, rgb },
+                        new float[] { 0f, 0.58f, 1f }, Shader.TileMode.CLAMP);
+            } else if (kind == 2) {
+                scrimGrad = new LinearGradient(0, 0, w, 0,
+                        new int[] { (a << 24) | rgb, (((int) (a * 0.9f)) << 24) | rgb, (((int) (a * 0.42f)) << 24) | rgb, rgb },
+                        new float[] { 0f, 0.5f, 0.82f, 1f }, Shader.TileMode.CLAMP);
+            } else if (kind == 3) {
+                scrimGrad = new LinearGradient(0, 0, 0, h,
+                        new int[] { (a << 24) | 0x0E141D, (a << 24) | 0x070A10 },
+                        null, Shader.TileMode.CLAMP);
+            } else {
+                scrimGrad = new LinearGradient(0, 0, w, 0,
+                        new int[] { rgb, (((int) (a * 0.94f)) << 24) | rgb, (((int) (a * 0.94f)) << 24) | rgb, rgb },
+                        new float[] { 0f, 0.07f, 0.93f, 1f }, Shader.TileMode.CLAMP);
+            }
+            scrimKind = kind; scrimAlpha = bgAlpha; scrimW = w; scrimH = h;
+            return scrimGrad;
+        }
+
+        private LinearGradient edgeGrad;
+        private float edgeH = -1;
+        private int edgeColor = 0;
+        private void drawEdgeAccent(Canvas c, float w, float h, int color) {
+            if (edgeGrad == null || edgeColor != color || Math.abs(edgeH - h) > 0.5f) {
+                edgeGrad = new LinearGradient(0, 0, 0, h, (color & 0xFFFFFF) | 0xE6000000, (color & 0xFFFFFF) | 0x14000000, Shader.TileMode.CLAMP);
+                edgeH = h; edgeColor = color;
+            }
+            bgPaint.setShader(edgeGrad);
+            c.drawRect(0, 0, w, h, bgPaint);
+            bgPaint.setShader(null);
+        }
+
+        // ==================== v4.2 平滑滚动折线 ====================
+        private long graphStampMs = 0;
+        private LinearGradient sparkGrad;
+        private float sparkGradH = -1;
+        private int sparkGradColor = 0;
+
+        private void drawSpark(Canvas c, float x, float y, float w, float h, int color) {
+            int len = graphData.length;
+            int n = Math.min(graphCount, len);
+            if (n < 2 || w < 8 || h < 4) return;
+            long now = SystemClock.uptimeMillis();
+            float frac = Math.max(0f, Math.min(1f, (now - graphStampMs) / 500f));
+            float stepX = w / (len - 1);
+            int maxPts = Math.min(n, (int) (w / stepX) + 2);
+            float lo = Float.MAX_VALUE, hi = -Float.MAX_VALUE;
+            for (int k = 0; k < maxPts; k++) {
+                float v = graphData[(graphIdx - 1 - k + len * 2) % len];
+                if (v > 0) { if (v < lo) lo = v; if (v > hi) hi = v; }
+            }
+            if (lo > hi) return;
+            float mid = (lo + hi) / 2f;
+            float half = Math.max(hi - lo, 10f) * 0.6f;
+            float topFps = mid + half, botFps = Math.max(0f, mid - half);
+            float span = Math.max(topFps - botFps, 1f);
+            graphPath.reset();
+            boolean first = true;
+            float startX = x, endX = x, newestX = x + w, newestY = y + h * 0.5f;
+            for (int k = maxPts - 1; k >= 0; k--) {
+                float px = x + w - (k + frac) * stepX;
+                if (px < x - stepX) continue;
+                float v = graphData[(graphIdx - 1 - k + len * 2) % len];
+                float py = y + h - ((v - botFps) / span) * h;
+                py = Math.max(y + 1.5f * dp, Math.min(y + h - 0.5f, py));
+                if (px < x) px = x;
+                if (first) { graphPath.moveTo(px, py); startX = px; first = false; }
+                else graphPath.lineTo(px, py);
+                if (k == 0) { newestX = px; newestY = py; }
+                endX = px;
+            }
+            if (first) return;
+            graphFillPath.set(graphPath);
+            graphFillPath.lineTo(endX, y + h);
+            graphFillPath.lineTo(startX, y + h);
+            graphFillPath.close();
+            if (sparkGrad == null || sparkGradColor != color || Math.abs(sparkGradH - h) > 0.5f) {
+                sparkGrad = new LinearGradient(0, y, 0, y + h, (color & 0xFFFFFF) | 0x59000000, (color & 0xFFFFFF), Shader.TileMode.CLAMP);
+                sparkGradH = h; sparkGradColor = color;
+            }
+            paint.setShader(sparkGrad);
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(color);
+            c.drawPath(graphFillPath, paint);
+            paint.setShader(null);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(1.6f * dp);
+            paint.setStrokeJoin(Paint.Join.ROUND);
+            paint.setStrokeCap(Paint.Cap.ROUND);
+            paint.setColor(color);
+            c.drawPath(graphPath, paint);
+            paint.setStyle(Paint.Style.FILL);
+            paint.setStrokeWidth(1);
+            paint.setStrokeCap(Paint.Cap.BUTT);
+            bgPaint.setColor((color & 0xFFFFFF) | 0x40000000);
+            c.drawCircle(newestX, newestY, 4.2f * dp, bgPaint);
+            bgPaint.setColor(color);
+            c.drawCircle(newestX, newestY, 1.9f * dp, bgPaint);
+        }
+
+        // ==================== 经典横/竖条底板（未改） ====================
         private LinearGradient panelGrad;
         private float panelGradW = -1, panelGradH = -1;
         private int panelGradAlpha = -1;
@@ -1730,675 +1981,660 @@ public final class WinlatorHUD {
             canvas.drawLine(bgRect.left + 14 * dp, bgRect.top + 0.5f, bgRect.right - 14 * dp, bgRect.top + 0.5f, paint);
         }
 
-        private void drawArcRing(Canvas canvas, float cx, float cy, float r, float frac, int color, float stroke) {
-            RectF rect = new RectF(cx - r, cy - r, cx + r, cy + r);
-            strokePaint.setStrokeWidth(stroke);
-            strokePaint.setColor(0x22FFFFFF);
-            canvas.drawArc(rect, 135, 270, false, strokePaint);
-            // 0 值不画进度：圆头笔刷会在起点留一个点，看起来像坏的
-            if (frac > 0.002f) {
-                strokePaint.setColor(skinValueColor(color));
-                canvas.drawArc(rect, 135, 270 * Math.min(1f, frac), false, strokePaint);
+        // ==================== v4.2 四形态渲染器 ====================
+        private void drawForm(Canvas canvas, SystemMetrics m, FrameTracker t, int w, int h) {
+            ensureTokens();
+            canvas.save();
+            canvas.scale(hudScale, hudScale);
+            float nw = w / hudScale, nh = h / hudScale;
+            if (animShift > 0.01f) canvas.translate(animShift, 0);
+            switch (form) {
+                case FORM_HANDHELD: drawCornerBlock(canvas, m, t, nw, nh); break;
+                case FORM_DRAWER:   drawSideRail(canvas, m, t, nw, nh); break;
+                case FORM_CANVAS:   drawDetailPanel(canvas, m, t, nw, nh); break;
+                case FORM_RIBBON:   drawRibbonV2(canvas, m, t, nw, nh); break;
+                default: break;
             }
+            canvas.restore();
         }
 
-        /** 掌机参数块：值为 "-" 的行（探不到/未接 pid/开关关了）不进排版；返回块高，无可见行返回 0 */
-        private float gaugeBlock(Canvas canvas, float x, float y, float w, String title,
-                                 String[] labels, String[] values, int[] flags, int color) {
-            int visible = 0;
-            for (int i = 0; i < flags.length; i++) {
-                if (rowVisible(flags[i], values[i])) visible++;
-            }
-            if (visible == 0) return 0;
-            float rowPitch = smallTextSize + 2.2f * dp;
-            float titleBase = y + smallTextSize;
-            bgPaint.setColor(skinValueColor(color));
-            canvas.drawRoundRect(new RectF(x - 4 * dp, titleBase - smallTextSize + 2 * dp, x - 2 * dp, titleBase + 1 * dp), 1 * dp, 1 * dp, bgPaint);
-            formLabel(canvas, title, x, titleBase, smallTextSize + 1);
-            int row = 0;
-            for (int i = 0; i < labels.length; i++) {
-                if (!rowVisible(flags[i], values[i])) continue;
-                float ry = titleBase + (row + 1) * rowPitch;
-                formLabel(canvas, labels[i], x, ry, smallTextSize);
-                formText(canvas, values[i], x + w - textW(values[i], smallTextSize), ry, smallTextSize, color);
-                row++;
-            }
-            return smallTextSize + visible * rowPitch + 2 * dp;
-        }
-
-        private boolean rowVisible(int flag, String value) {
-            if (flag != 0 && !has(flag)) return false;
-            return value != null && !value.isEmpty() && !"-".equals(value);
-        }
-
-        /** FORM_HANDHELD 掌机仪表：三弧负载 + 中央 FPS 集群 + 两列对齐参数块（行数按可用值动态堆叠，面板高度跟着内容走） */
+        // ---------- 形态 1：角落块（原掌机仪表） ----------
         private float gaugeNeedH = 0;
 
-        private void drawGaugeForm(Canvas canvas, SystemMetrics m, FrameTracker t) {
-            float cx = 86 * dp, cy = 92 * dp;
-            float ringStroke = 6.5f * dp;
-            // 中心底盘
-            bgPaint.setColor(0x1A000000);
-            canvas.drawCircle(cx, cy, 34 * dp, bgPaint);
-            strokePaint.setStrokeWidth(1);
-            strokePaint.setColor(0x1FFFFFFF);
-            canvas.drawCircle(cx, cy, 34 * dp, strokePaint);
-            // 三圈负载弧：外 GPU / 中 CPU / 内 内存（原来的外圈刻度只是两根孤零零的斜线，去掉）
-            // GPU 负载本机读不到时外圈整圈空轨道没有意义，直接不画
-            if (has(SHOW_GPU_LOAD) && m.gpuLoad >= 0) {
-                drawArcRing(canvas, cx, cy, 64 * dp, m.gpuLoad / 100f, C_GPU, ringStroke);
+        private void drawCornerBlock(Canvas canvas, SystemMetrics m, FrameTracker t, float w, float h) {
+            bgPaint.setShader(scrimGrad(1, w, h));
+            canvas.drawRect(0, 0, w, h, bgPaint);
+            bgPaint.setShader(null);
+            drawEdgeAccent(canvas, 2.5f * dp, h * 0.6f, accent());
+
+            float padL = 16 * dp, padR = 16 * dp;
+            boolean showFps = has(SHOW_FPS), showFt = has(SHOW_FRAMETIME);
+            float fpsS = av(SM_FPS, (float) displayFps(t));
+            String hero;
+            int heroColor = ink();
+            if (showFps) { hero = String.valueOf(Math.round(fpsS)); heroColor = colByFps(fpsS); }
+            else if (showFt) { hero = fmt1(av(SM_FT, (float) t.frameTime)); heroColor = colByFps(fpsS); }
+            else hero = "";
+
+            if (!hero.isEmpty()) {
+                text(canvas, hero, padL, 62 * dp, tHero, heroColor, true);
+                float sx = padL + textW2(hero, tHero, true) + 9 * dp;
+                float cy = 32 * dp;
+                if (showFps) { text(canvas, "FPS", sx, cy, tLabel, inkDim(), false); cy += 24 * dp; }
+                if (showFt) text(canvas, fmt1(av(SM_FT, (float) t.frameTime)) + "ms", sx, cy, tMid, ink(), true);
             }
-            if (has(SHOW_CPU_LOAD) && m.cpuLoad >= 0) {
-                drawArcRing(canvas, cx, cy, 53 * dp, m.cpuLoad / 100f, C_CPU, ringStroke);
+            // 次级统计一行
+            StringBuilder sub = new StringBuilder(28);
+            if (has(SHOW_AVG_FPS)) sub.append("AVG ").append(fmt0(av(SM_AVG, (float) t.avgFps)));
+            if (has(SHOW_1PC_LOW)) { if (sub.length() > 0) sub.append("  "); sub.append("1% ").append(fmt0(av(SM_L1, (float) t.low1))); }
+            if (has(SHOW_01PC_LOW)) { if (sub.length() > 0) sub.append("  "); sub.append("0.1% ").append(fmt0(av(SM_L01, (float) t.low01))); }
+            if (sub.length() > 0) text(canvas, sub.toString(), padL, 86 * dp, tLabel, inkDim(), false);
+
+            // 右侧四行关键读数
+            float rx = w - 148 * dp, rv = w - padR;
+            float ry = 30 * dp;
+            int rows = 0;
+            int cpuL = cpuMainLoad(m);
+            if (has(SHOW_CPU_LOAD) && cpuL >= 0 && rows < 4) {
+                float v = av(SM_CPU_L, cpuL);
+                cornerRow(canvas, rx, rv, ry, cpuMainLabel(m), Math.round(v) + "%", colByLoad(v));
+                ry += 21 * dp; rows++;
             }
+            if (has(SHOW_GPU_TEMP) && m.gpuTemp >= 0 && rows < 4) {
+                float v = av(SM_GPU_T, m.gpuTemp);
+                cornerRow(canvas, rx, rv, ry, "GPU", fmt1(v) + "°C", colByTemp(v));
+                ry += 21 * dp; rows++;
+            } else if (has(SHOW_GPU_LOAD) && m.gpuLoad >= 0 && rows < 4) {
+                float v = av(SM_GPU_L, m.gpuLoad);
+                cornerRow(canvas, rx, rv, ry, "GPU", Math.round(v) + "%", colByLoad(v));
+                ry += 21 * dp; rows++;
+            }
+            if (has(SHOW_RAM) && rows < 4) {
+                float v = av(SM_RAM_P, m.ramPercent);
+                cornerRow(canvas, rx, rv, ry, "内存", Math.round(v) + "%", colByLoad(v));
+                ry += 21 * dp; rows++;
+            }
+            if (has(SHOW_BAT_POWER) && m.batPower >= 0 && rows < 4) {
+                float v = av(SM_BAT_W, m.batPower);
+                cornerRow(canvas, rx, rv, ry, "功耗", fmtPower(v), ink());
+                ry += 21 * dp; rows++;
+            }
+
+            boolean graph = has(SHOW_GRAPH);
+            if (graph) drawSpark(canvas, padL, 96 * dp, w - padL - padR, 28 * dp, accent());
+            gaugeNeedH = graph ? 134 * dp : 98 * dp;
+        }
+
+        private void cornerRow(Canvas c, float labelX, float valueRight, float base, String label, String value, int valueColor) {
+            text(c, label, labelX, base, tSmall, inkDim(), false);
+            rightText(c, value, valueRight, base, tBody, valueColor, true);
+        }
+
+        // ---------- 形态 2：侧边栏（原侧栏抽屉） ----------
+        private float drawerNeedH = 0;
+        private boolean railMeasure = false;
+        private float railPitch = 1f;
+
+        private void drawSideRail(Canvas canvas, SystemMetrics m, FrameTracker t, float w, float h) {
+            railPitch = 1f;
+            railMeasure = true;
+            float need = railBody(null, m, t, w);
+            railMeasure = false;
+            drawerNeedH = Math.max(need, 72 * dp);
+            if (h < drawerNeedH && drawerNeedH > 0) railPitch = Math.max(0.72f, h / drawerNeedH);
+
+            bgPaint.setShader(scrimGrad(2, w, h));
+            canvas.drawRect(0, 0, w, h, bgPaint);
+            bgPaint.setShader(null);
+            drawEdgeAccent(canvas, 2 * dp, h, accent());
+            railBody(canvas, m, t, w);
+        }
+
+        private float railBody(Canvas c, SystemMetrics m, FrameTracker t, float w) {
+            float x0 = 16 * dp, xr = w - 14 * dp, cw = xr - x0;
+            float pf = railMeasure ? 1f : railPitch;
+            boolean d = !railMeasure;
+            float y = 22 * dp; // 当前基线
+
+            if (has(SHOW_FPS) || has(SHOW_FRAMETIME) || has(SHOW_AVG_FPS) || has(SHOW_1PC_LOW) || has(SHOW_01PC_LOW)) {
+                if (d) text(c, "FRAME", x0, y, tLabel, accent(), false);
+                y += 38 * dp * pf;
+                float fpsS = av(SM_FPS, (float) displayFps(t));
+                String big = has(SHOW_FPS) ? String.valueOf(Math.round(fpsS)) : fmt1(av(SM_FT, (float) t.frameTime));
+                if (d) {
+                    int bigSize = tBig + (int) (6 * dp);
+                    text(c, big, x0, y, bigSize, colByFps(fpsS), true);
+                    float tx = x0 + textW2(big, bigSize, true) + 8 * dp;
+                    if (has(SHOW_FPS)) text(c, "FPS", tx, y - 15 * dp, tLabel, inkDim(), false);
+                    if (has(SHOW_FPS) && has(SHOW_FRAMETIME)) text(c, fmt1(av(SM_FT, (float) t.frameTime)) + "ms", tx, y, tMid, ink(), true);
+                }
+                y += 15 * dp * pf;
+                StringBuilder sub = new StringBuilder(28);
+                if (has(SHOW_AVG_FPS)) sub.append("AVG ").append(fmt0(av(SM_AVG, (float) t.avgFps)));
+                if (has(SHOW_1PC_LOW)) { if (sub.length() > 0) sub.append(" · "); sub.append("1% ").append(fmt0(av(SM_L1, (float) t.low1))); }
+                if (has(SHOW_01PC_LOW)) { if (sub.length() > 0) sub.append(" · "); sub.append("0.1% ").append(fmt0(av(SM_L01, (float) t.low01))); }
+                if (sub.length() > 0) {
+                    if (d) text(c, sub.toString(), x0, y, tLabel, inkDim(), false);
+                    y += 9 * dp * pf;
+                }
+                if (d) { paint.setColor(0x1FFFFFFF); paint.setStrokeWidth(1); c.drawLine(x0, y, xr, y, paint); }
+                y += 13 * dp * pf;
+            }
+            // CPU 负载 + 细条
+            int cpuL = cpuMainLoad(m);
+            if (has(SHOW_CPU_LOAD) && cpuL >= 0) {
+                float v = av(SM_CPU_L, cpuL);
+                if (d) {
+                    railRow(c, x0, xr, y, cpuMainLabel(m), Math.round(v) + "%", colByLoad(v));
+                    hairBar(c, x0, y + 6 * dp, cw, 2.5f * dp, v / 100f, barByLoad(v));
+                }
+                y += 26 * dp * pf;
+            }
+            // 温度：CPU / GPU 合并一行
+            boolean ct = has(SHOW_CPU_TEMP) && m.cpuTemp >= 0;
+            boolean gt = has(SHOW_GPU_TEMP) && m.gpuTemp >= 0;
+            if (ct || gt) {
+                if (d) {
+                    StringBuilder tv = new StringBuilder(24);
+                    int col = ink();
+                    if (ct) {
+                        float cv = av(SM_CPU_T, m.cpuTemp); // SM_CPU_T 用 3+... 见下方常量说明
+                        tv.append("CPU ").append(fmt1(cv)).append("°C");
+                        col = colByTemp(cv);
+                    }
+                    if (gt) {
+                        float gv = av(SM_GPU_T, m.gpuTemp);
+                        if (tv.length() > 0) tv.append(" · ");
+                        tv.append("GPU ").append(fmt1(gv)).append("°C");
+                        int gc = colByTemp(gv);
+                        if (col == ink()) col = gc;
+                    }
+                    railRow(c, x0, xr, y, "温度", tv.toString(), col);
+                }
+                y += 24 * dp * pf;
+            }
+            // 频率：CPU / GPU 各自一行，有哪个显示哪个
+            if (has(SHOW_CPU_CLOCK) && m.cpuClock >= 0) {
+                if (d) railRow(c, x0, xr, y, "CPU 频率", (m.cpuClock / 1000f) + "GHz", ink());
+                y += 24 * dp * pf;
+            }
+            if (has(SHOW_GPU_CLOCK) && m.gpuClock >= 0) {
+                if (d) railRow(c, x0, xr, y, "GPU 频率", m.gpuClock + "MHz", ink());
+                y += 24 * dp * pf;
+            }
+            if (has(SHOW_VRAM) && m.vramGib >= 0) {
+                if (d) railRow(c, x0, xr, y, "显存", fmt1(av(SM_VRAM, m.vramGib)) + "G", ink());
+                y += 24 * dp * pf;
+            }
+            // 内存 + 细条
             if (has(SHOW_RAM)) {
-                drawArcRing(canvas, cx, cy, 42 * dp, m.ramPercent / 100f, C_RAM, ringStroke);
-            }
-            // 中央大字：FPS 优先；关掉 FPS 就显示帧时间
-            double fps = displayFps(t);
-            boolean showFps = has(SHOW_FPS);
-            boolean showFt = has(SHOW_FRAMETIME);
-            if (showFps) {
-                String fpsStr = String.valueOf(Math.round(fps));
-                formText(canvas, fpsStr, cx - textW(fpsStr, fpsTextSize * 2) / 2, cy + 9 * dp, fpsTextSize * 2, fpsColor(fps));
-            }
-            if (showFt) {
-                String ft = fmt1(t.frameTime) + "ms";
-                if (showFps) {
-                    formLabel(canvas, ft, cx - textW(ft, smallTextSize - 1) / 2, cy + 23 * dp, smallTextSize - 1);
-                } else {
-                    formText(canvas, ft, cx - textW(ft, fpsTextSize) / 2, cy + 9 * dp, fpsTextSize, fpsColor(fps));
+                float ramG = av(SM_RAM_G, m.ramGib), ramP = av(SM_RAM_P, m.ramPercent);
+                if (d) {
+                    railRow(c, x0, xr, y, "内存", fmt1(ramG) + "G · " + Math.round(ramP) + "%", colByLoad(ramP));
+                    hairBar(c, x0, y + 6 * dp, cw, 2.5f * dp, ramP / 100f, barByLoad(ramP));
                 }
+                y += 26 * dp * pf;
             }
-            // 环下统计行：AVG / 1% / 0.1% / FG（最长一行也放得进 176dp 的左栏宽）
-            StringBuilder sub = new StringBuilder();
-            if (has(SHOW_AVG_FPS)) sub.append("AVG ").append(fmt0(t.avgFps));
-            if (has(SHOW_1PC_LOW)) { if (sub.length() > 0) sub.append(" · "); sub.append("1% ").append(fmt0(t.low1)); }
-            if (has(SHOW_01PC_LOW)) { if (sub.length() > 0) sub.append(" · "); sub.append("0.1% ").append(fmt0(t.low01)); }
-            if ((showFps || showFt) && t.getExternalFps() > t.fps * 1.1 && t.fps > 0) {
-                if (sub.length() > 0) sub.append(" · ");
-                sub.append("FG×").append(fmt0(t.getExternalFps() / t.fps));
+            if (has(SHOW_SWAP) && m.swapGib >= 0) {
+                if (d) railRow(c, x0, xr, y, "Swap", fmt1(av(SM_SWAP, m.swapGib)) + "G", ink());
+                y += 24 * dp * pf;
             }
-            if (sub.length() > 0) {
-                int sz = smallTextSize - 1;
-                formLabel(canvas, sub.toString(), cx - textW(sub.toString(), sz) / 2, 188 * dp, sz);
+            if (has(SHOW_BAT_POWER) && m.batPower >= 0) {
+                if (d) railRow(c, x0, xr, y, "功耗", fmtPower(av(SM_BAT_W, m.batPower)), ink());
+                y += 24 * dp * pf;
             }
-            // v4.1: 环下 60s 帧率折线（圆环底 ~159dp，统计行顶 ~180dp，中间 14dp 放折线）
-            if (has(SHOW_GRAPH)) {
-                float gw = 148 * dp, gh = 14 * dp;
-                drawGraph(canvas, cx - gw / 2, 163 * dp, gw, gh, t);
-            }
-
-            // 左右两列按“层”对齐：同一层的左右两块从同一基线起画，下一层按两块里更高的那块往下推
-            float colW = 100 * dp, colGap = 8 * dp;
-            float x0 = 180 * dp, x1 = x0 + colW + colGap;
-            float blockGap = 6 * dp;
-            String[] v;
-            float bandY = 4 * dp;
-            float hL, hR;
-
-            // 第一层：GPU | CPU
-            v = new String[] { m.gpuLoad >= 0 ? m.gpuLoad + "%" : "-", m.gpuTemp >= 0 ? fmt1(m.gpuTemp) + "°C" : "-",
-                               m.gpuClock >= 0 ? m.gpuClock + "MHz" : "-", m.vramGib >= 0 ? fmt1(m.vramGib) + "G" : "-" };
-            hL = gaugeBlock(canvas, x0, bandY, colW, "GPU", new String[] { "使用", "温度", "频率", "GPU内存" }, v,
-                    new int[] { SHOW_GPU_LOAD, SHOW_GPU_TEMP, SHOW_GPU_CLOCK, SHOW_VRAM }, C_GPU);
-            v = new String[] { m.sysCpuLoad >= 0 ? m.sysCpuLoad + "%" : "-", m.cpuLoad >= 0 ? m.cpuLoad + "%" : "-",
-                               m.cpuTemp >= 0 ? fmt1(m.cpuTemp) + "°C" : "-",
-                               m.cpuClock >= 0 ? (m.cpuClock / 1000f) + "GHz" : "-" };
-            hR = gaugeBlock(canvas, x1, bandY, colW, "CPU", new String[] { "整机", "进程", "温度", "频率" }, v,
-                    new int[] { SHOW_CPU_LOAD, SHOW_CPU_LOAD, SHOW_CPU_TEMP, SHOW_CPU_CLOCK }, C_CPU);
-            bandY += Math.max(hL, hR) + blockGap;
-
-            // 第二层：内存 | 电源
-            v = new String[] { fmt1(m.ramGib) + "G", m.ramPercent + "%",
-                               fmt1(Math.max(0f, m.ramTotalGib - m.ramGib)) + "G",
-                               m.swapGib >= 0 ? fmt1(m.swapGib) + "G" : "-" };
-            hL = gaugeBlock(canvas, x0, bandY, colW, "内存", new String[] { "RAM", "占用", "可用", "Swap" }, v,
-                    new int[] { SHOW_RAM, SHOW_RAM, SHOW_RAM, SHOW_SWAP }, C_RAM);
-            v = new String[] { m.batPercent + "%", m.batTemp >= 0 ? fmt1(m.batTemp) + "°C" : "-",
-                               m.batPower >= 0 ? fmtPower(m.batPower) : "-", m.batTimeMin >= 0 ? fmtTime((int) m.batTimeMin) : "-" };
-            hR = gaugeBlock(canvas, x1, bandY, colW, "电源", new String[] { "电量", "电池温", "功耗", "剩余" }, v,
-                    new int[] { SHOW_BATTERY, SHOW_BATTERY, SHOW_BAT_POWER, SHOW_BAT_TIME }, C_BAT);
-            bandY += Math.max(hL, hR) + blockGap;
-
-            // 第三层：运行 | 容器环境（机型是手机型号，跟容器转译无关，不进 HUD）
-            v = new String[] { m.procMemMb >= 0 ? (int) m.procMemMb + "M" : "-", shortNum(t.frames),
-                               m.thermalStatus == 0 ? "正常" : "节流" + m.thermalStatus, fmtDuration(t.elapsedSec) };
-            hL = gaugeBlock(canvas, x0, bandY, colW, "运行", new String[] { "进程内存", "帧数", "温控", "时长" }, v,
-                    new int[] { SHOW_RAM, 0, 0, SHOW_DURATION }, C_DIM);
-            v = new String[] { fitText(m.gpuName, colW - 4 * dp, smallTextSize),
-                               sDxVersion.isEmpty() ? "-" : sDxVersion, wineValue(),
-                               sResolution.isEmpty() ? "-" : sResolution };
-            hR = gaugeBlock(canvas, x1, bandY, colW, "容器环境", new String[] { "GPU", "渲染", wineLabel(), "分辨率" }, v,
-                    new int[] { 0, SHOW_DX_VERSION, SHOW_WINE_VERSION, SHOW_RESOLUTION }, C_DIM);
-            bandY += Math.max(hL, hR);
-
-            float contentBottom = Math.max(bandY, 188 * dp + smallTextSize * 0.5f);
-            float needH = contentBottom + 5 * dp + pad * 2;
-            long nowMs = SystemClock.uptimeMillis();
-            if (needH >= gaugeNeedH || nowMs - gaugeHoldAt > 6000) { gaugeNeedH = needH; gaugeHoldAt = nowMs; }
-        }
-
-
-        /** FORM_DRAWER 侧栏抽屉：分组行 + 迷你负载条 */
-        /** FORM_DRAWER 侧栏抽屉：分组行 + 迷你负载条；逐值开关生效，行空则折叠、标题组空则折叠 */
-        private void drawDrawerForm(Canvas canvas, SystemMetrics m, FrameTracker t, float availH) {
-            dRowH = 12 * dp;
-            dTitleH = 16 * dp;
-            // 先量一遍总高：放不下就压行距（最低压到字高），保证抽屉底边不出屏、最后一段不被截掉
-            dMeasure = true;
-            float h = drawerBody(canvas, m, t);
-            dMeasure = false;
-            float avail = availH - 4 * dp - 6 * dp;
-            if (h > avail && h > 0) {
-                float f = avail / h;
-                dRowH = Math.max(smallTextSize + 1.5f * dp, dRowH * f);
-                dTitleH = Math.max(smallTextSize + 3 * dp, dTitleH * f);
-            }
-            drawerBody(canvas, m, t);
-        }
-
-        private float drawerBody(Canvas canvas, SystemMetrics m, FrameTracker t) {
-            float x = 10 * dp, w = 196 * dp, y = 4 * dp;
-            float rowH = dRowH, titleH = dTitleH;
-            StringBuilder v;
-            boolean any;
-
-            any = has(SHOW_FPS) || has(SHOW_FRAMETIME) || has(SHOW_AVG_FPS) || has(SHOW_1PC_LOW) || has(SHOW_01PC_LOW);
-            if (any) {
-                y = drawerTitle(canvas, x, y, w, "帧质量", titleH);
-                if (has(SHOW_FPS) || has(SHOW_FRAMETIME)) {
-                    v = new StringBuilder(16);
-                    if (has(SHOW_FPS)) v.append(Math.round(displayFps(t)));
-                    if (has(SHOW_FRAMETIME)) { if (v.length() > 0) v.append(" · "); v.append(fmt1(t.frameTime)).append("ms"); }
-                    y = drawerRow(canvas, x, y, w,
-                        has(SHOW_FPS) && has(SHOW_FRAMETIME) ? "FPS / 帧时间" : (has(SHOW_FPS) ? "FPS" : "帧时间"),
-                        v.toString(), fpsColor(displayFps(t)), rowH);
+            if (has(SHOW_BATTERY)) {
+                if (d) {
+                    String bv = m.batPercent + "%" + (m.batTemp >= 0 ? " · " + fmt1(m.batTemp) + "°C" : "");
+                    railRow(c, x0, xr, y, "电池", bv, ink());
                 }
-                if (has(SHOW_AVG_FPS) || has(SHOW_1PC_LOW) || has(SHOW_01PC_LOW)) {
-                    v = new StringBuilder(24);
-                    if (has(SHOW_AVG_FPS)) v.append("AVG ").append(fmt0(t.avgFps));
-                    if (has(SHOW_1PC_LOW)) { if (v.length() > 0) v.append(" · "); v.append("1% ").append(fmt0(t.low1)); }
-                    if (has(SHOW_01PC_LOW)) { if (v.length() > 0) v.append(" · "); v.append("0.1% ").append(fmt0(t.low01)); }
-                    y = drawerRow(canvas, x, y, w, "帧率统计", v.toString(), C_DIM, rowH);
-                }
-                if ((has(SHOW_FPS) || has(SHOW_FRAMETIME)) && t.getExternalFps() > t.fps * 1.1 && t.fps > 0) {
-                    y = drawerRow(canvas, x, y, w, "帧生成",
-                        "FG×" + fmt0(t.getExternalFps() / t.fps) + " (" + (int) t.getExternalFps() + ")", C_DIM, rowH);
-                }
+                y += 24 * dp * pf;
             }
-            any = has(SHOW_GPU_LOAD) || has(SHOW_GPU_TEMP) || has(SHOW_GPU_CLOCK) || has(SHOW_VRAM);
-            if (any) {
-                y = drawerTitle(canvas, x, y, w, "GPU", titleH);
-                if (has(SHOW_GPU_LOAD) && m.gpuLoad >= 0) {
-                    y = drawerRow(canvas, x, y, w, "使用率", m.gpuLoad + "%", C_GPU, rowH);
-                    y = drawerBar(canvas, x, y, w, m.gpuLoad / 100f, C_GPU);
-                }
-                v = new StringBuilder(24);
-                if (has(SHOW_GPU_TEMP) && m.gpuTemp >= 0) appVal(v, fmt1(m.gpuTemp) + "°C");
-                if (has(SHOW_GPU_CLOCK) && m.gpuClock >= 0) appVal(v, m.gpuClock + "MHz");
-                if (has(SHOW_VRAM) && m.vramGib >= 0) appVal(v, fmt1(m.vramGib) + "G");
-                if (v.length() > 0) y = drawerRow(canvas, x, y, w, "GPU细节", v.toString(), C_GPU, rowH);
+            if (has(SHOW_BAT_TIME) && m.batTimeMin >= 0) {
+                if (d) railRow(c, x0, xr, y, "剩余", fmtTime((int) m.batTimeMin), ink());
+                y += 24 * dp * pf;
             }
-            any = has(SHOW_CPU_LOAD) || has(SHOW_CPU_TEMP) || has(SHOW_CPU_CLOCK) || has(SHOW_CPU_CORES);
-            if (any) {
-                y = drawerTitle(canvas, x, y, w, "CPU", titleH);
-                if (has(SHOW_CPU_LOAD) && m.cpuLoad >= 0) {
-                    y = drawerRow(canvas, x, y, w, "进程", m.cpuLoad + "%", C_CPU, rowH);
-                    y = drawerBar(canvas, x, y, w, m.cpuLoad / 100f, C_CPU);
-                    if (m.sysCpuLoad >= 0) y = drawerRow(canvas, x, y, w, "整机", m.sysCpuLoad + "%", C_CPU, rowH);
-                }
-                v = new StringBuilder(24);
-                if (has(SHOW_CPU_TEMP) && m.cpuTemp >= 0) appVal(v, fmt1(m.cpuTemp) + "°C");
-                if (has(SHOW_CPU_CLOCK) && m.cpuClock >= 0) appVal(v, (m.cpuClock / 1000f) + "GHz");
-                // 核心数固定不变，不占行；每核负载在画布的 CORES 卡里看
-                if (v.length() > 0) y = drawerRow(canvas, x, y, w, "CPU细节", v.toString(), C_CPU, rowH);
+            if (has(SHOW_NETWORK) && m.netValid) {
+                if (d) railRow(c, x0, xr, y, "网络", fmt1(m.netDownKB) + "↓ " + fmt1(m.netUpKB) + "↑KB/s", ink());
+                y += 24 * dp * pf;
             }
-            any = has(SHOW_RAM) || has(SHOW_SWAP);
-            if (any) {
-                y = drawerTitle(canvas, x, y, w, "内存", titleH);
-                v = new StringBuilder(24);
-                if (has(SHOW_RAM)) v.append(fmt1(m.ramGib) + "G · " + m.ramPercent + "%");
-                if (has(SHOW_SWAP) && m.swapGib >= 0) { if (v.length() > 0) v.append(" · "); v.append("Swap ").append(fmt1(m.swapGib)).append("G"); }
-                y = drawerRow(canvas, x, y, w, "RAM / 占用", v.toString(), C_RAM, rowH);
-            }
-            any = has(SHOW_BATTERY) || has(SHOW_BAT_POWER) || has(SHOW_BAT_TIME);
-            if (any) {
-                y = drawerTitle(canvas, x, y, w, "电源", titleH);
-                if (has(SHOW_BATTERY)) {
-                    y = drawerRow(canvas, x, y, w, "电量 / 电池温度",
-                        m.batPercent + "%" + (m.batTemp >= 0 ? " · " + fmt1(m.batTemp) + "°C" : ""), C_BAT, rowH);
+            if (m.diskReadKBs >= 0 || m.diskWriteKBs >= 0) {
+                if (d) {
+                    String dv = (m.diskReadKBs >= 0 ? fmt1(m.diskReadKBs / 1024f) : "-") + "↓ "
+                            + (m.diskWriteKBs >= 0 ? fmt1(m.diskWriteKBs / 1024f) : "-") + "↑MB/s";
+                    railRow(c, x0, xr, y, "磁盘", dv, ink());
                 }
-                v = new StringBuilder(16);
-                if (has(SHOW_BAT_POWER) && m.batPower >= 0) appVal(v, fmtPower(m.batPower));
-                if (has(SHOW_BAT_TIME) && m.batTimeMin >= 0) appVal(v, fmtTime((int) m.batTimeMin));
-                if (v.length() > 0) y = drawerRow(canvas, x, y, w, "功耗 / 剩余时间", v.toString(), C_BAT, rowH);
+                y += 24 * dp * pf;
             }
-            // 网络/磁盘：单机游戏基本不看，勾了开关或真有读数才占行
-            boolean showNet = has(SHOW_NETWORK) && m.netValid;
-            boolean showDisk = m.diskReadKBs >= 0 || m.diskWriteKBs >= 0;
-            if (showNet || showDisk) {
-                y = drawerTitle(canvas, x, y, w, "网络 · 磁盘 I/O", titleH);
-                if (showNet) {
-                    y = drawerRow(canvas, x, y, w, "下行 / 上行",
-                        fmt1(m.netDownKB) + " · " + fmt1(m.netUpKB) + "KB/s", C_DIM, rowH);
+            if (has(SHOW_DURATION) || m.thermalStatus != 0) {
+                if (d) {
+                    StringBuilder sv2 = new StringBuilder(16);
+                    if (has(SHOW_DURATION)) sv2.append(fmtDuration(t.elapsedSec));
+                    if (m.thermalStatus != 0) { if (sv2.length() > 0) sv2.append(" · "); sv2.append("节流").append(m.thermalStatus); }
+                    railRow(c, x0, xr, y, "会话", sv2.toString(), m.thermalStatus != 0 ? K_WARN : ink());
                 }
-                if (showDisk) {
-                    y = drawerRow(canvas, x, y, w, "磁盘读 / 写",
-                        (m.diskReadKBs >= 0 ? fmt1(m.diskReadKBs / 1024f) + "MB/s" : "-") + " · "
-                        + (m.diskWriteKBs >= 0 ? fmt1(m.diskWriteKBs / 1024f) + "MB/s" : "-"), C_DIM, rowH);
-                }
+                y += 24 * dp * pf;
             }
-            // 温控无独立开关常显；会话时长跟 SHOW_DURATION
-            y = drawerTitle(canvas, x, y, w, "系统状态", titleH);
-            v = new StringBuilder(16);
-            v.append(m.thermalStatus == 0 ? "正常" : "节流" + m.thermalStatus);
-            if (has(SHOW_DURATION)) v.append(" · ").append(fmtDuration(t.elapsedSec));
-            y = drawerRow(canvas, x, y, w, "温控 / 会话", v.toString(), C_DIM, rowH);
             if (has(SHOW_EXE_NAME) && !m.exeName.isEmpty()) {
-                y = drawerRow(canvas, x, y, w, "EXE", m.exeName, C_DIM, rowH);
+                if (d) railRow(c, x0, xr, y, "程序", fitText(m.exeName, cw - 40 * dp, tBody), ink());
+                y += 24 * dp * pf;
             }
-            // 容器环境：只放跟转译/渲染相关的（机型是手机型号，不放）
-            boolean envDx = has(SHOW_DX_VERSION) && !sDxVersion.isEmpty();
-            boolean envEngine = has(SHOW_ENGINE) && !sEngine.isEmpty();
-            String wvEnv = wineValue();
-            boolean envWine = has(SHOW_WINE_VERSION) && !"-".equals(wvEnv);
-            boolean envRes = (has(SHOW_RESOLUTION) || has(SHOW_REFRESH_RATE)) && !sResolution.isEmpty();
-            boolean envGpu = !m.gpuName.isEmpty();
-            if (envDx || envEngine || envWine || envRes || envGpu) {
-                y = drawerTitle(canvas, x, y, w, "容器环境", titleH);
-                if (envGpu) y = drawerRow(canvas, x, y, w, "GPU", fitText(m.gpuName, w - 46 * dp, smallTextSize), C_DIM, rowH);
-                if (envDx) {
-                    y = drawerRow(canvas, x, y, w, "渲染", sDxVersion + (envEngine ? " · " + sEngine : ""), C_DIM, rowH);
-                } else if (envEngine) {
-                    y = drawerRow(canvas, x, y, w, "渲染", sEngine, C_DIM, rowH);
+            // 容器环境：两行小字
+            String l1 = envLine1(m), l2 = envLine2();
+            if (!l1.isEmpty() || !l2.isEmpty()) {
+                y += 6 * dp * pf;
+                if (d) {
+                    paint.setColor(0x1FFFFFFF); paint.setStrokeWidth(1); c.drawLine(x0, y - 10 * dp, xr, y - 10 * dp, paint);
                 }
-                if (envWine) y = drawerRow(canvas, x, y, w, wineLabel(), wvEnv, C_DIM, rowH);
-                if (envRes) y = drawerRow(canvas, x, y, w, "分辨率", sResolution, C_DIM, rowH);
+                if (d && !l1.isEmpty()) text(c, fitText(l1, cw, tLabel), x0, y, tLabel, inkFaint(), false);
+                y += 16 * dp * pf;
+                if (d && !l2.isEmpty()) text(c, fitText(l2, cw, tLabel), x0, y, tLabel, inkFaint(), false);
+                y += 14 * dp * pf;
             }
-            return y;
+            return y + 8 * dp * pf;
         }
 
-
-
-        private float dRowH, dTitleH;
-        private boolean dMeasure = false;
-
-        private float drawerTitle(Canvas canvas, float x, float y, float w, String title, float titleH) {
-            if (!dMeasure) {
-                formLabel(canvas, title, x, y + smallTextSize + 1 * dp, smallTextSize + 1);
-                paint.setColor(0x33FFFFFF);
-                paint.setStrokeWidth(1);
-                canvas.drawLine(x, y + titleH - 3 * dp, x + w, y + titleH - 3 * dp, paint);
+        private String envLine1(SystemMetrics m) {
+            StringBuilder b = new StringBuilder(32);
+            if (!m.gpuName.isEmpty()) b.append(m.gpuName);
+            if (has(SHOW_DX_VERSION) && !sDxVersion.isEmpty()) { if (b.length() > 0) b.append(" · "); b.append(sDxVersion); }
+            if (has(SHOW_ENGINE) && !sEngine.isEmpty()) { if (b.length() > 0) b.append(" · "); b.append(sEngine); }
+            return b.toString();
+        }
+        private String envLine2() {
+            StringBuilder b = new StringBuilder(32);
+            String wv = wineValue();
+            if (has(SHOW_WINE_VERSION) && !"-".equals(wv)) b.append(wineLabel()).append(' ').append(wv);
+            if ((has(SHOW_RESOLUTION) || has(SHOW_REFRESH_RATE)) && !sResolution.isEmpty()) {
+                if (b.length() > 0) b.append(" · ");
+                b.append(sResolution);
             }
-            return y + titleH;
+            return b.toString();
         }
 
-        private float drawerRow(Canvas canvas, float x, float y, float w, String label, String value, int color, float rowH) {
-            if (!dMeasure) {
-                float base = y + rowH - 3 * dp;
-                formLabel(canvas, label, x, base, smallTextSize);
-                formText(canvas, value, x + w - textW(value, smallTextSize), base, smallTextSize, color);
-            }
-            return y + rowH;
+        private void railRow(Canvas c, float x0, float xr, float base, String label, String value, int valueColor) {
+            text(c, label, x0, base, tBody, inkDim(), false);
+            rightText(c, value, xr, base, tBody, valueColor, true);
         }
 
-        private float drawerBar(Canvas canvas, float x, float y, float w, float frac, int color) {
-            float barH = 3 * dp;
-            if (!dMeasure) {
-                bgPaint.setColor(0x33FFFFFF);
-                canvas.drawRoundRect(new RectF(x, y + 1 * dp, x + w, y + 1 * dp + barH), barH / 2, barH / 2, bgPaint);
-                if (frac >= 0) {
-                    bgPaint.setColor(skinValueColor(color));
-                    canvas.drawRoundRect(new RectF(x, y + 1 * dp, x + w * Math.max(0f, Math.min(1f, frac)), y + 1 * dp + barH), barH / 2, barH / 2, bgPaint);
-                }
-            }
-            return y + barH + 5 * dp;
+        // ---------- 形态 3：详情面板（原模块画布） ----------
+        private void cellHeader(Canvas c, float x, float y, String s) {
+            paint.setTypeface(tfMono);
+            paint.setTextSize(tLabel);
+            paint.setColor(accent());
+            paint.clearShadowLayer();
+            paint.setLetterSpacing(0.14f);
+            c.drawText(s, x, y, paint);
+            paint.setLetterSpacing(0f);
         }
 
-
-        /** FORM_CANVAS 模块画布：悬浮卡片网格，可逐卡拖动（setHudMovable 开启时） */
-        /** FORM_CANVAS 模块画布：悬浮卡片网格，可逐卡拖动（setHudMovable 开启时）；卡片值全关则整卡折叠 */
-        private boolean canvasCardVisible(int i) {
-            switch (i) {
-                case 0: return has(SHOW_FPS) || has(SHOW_FRAMETIME) || has(SHOW_AVG_FPS) || has(SHOW_1PC_LOW) || has(SHOW_01PC_LOW);
-                case 1: return has(SHOW_GPU_LOAD) || has(SHOW_GPU_TEMP) || has(SHOW_GPU_CLOCK) || has(SHOW_VRAM);
-                case 2: return has(SHOW_CPU_LOAD) || has(SHOW_CPU_TEMP) || has(SHOW_CPU_CLOCK) || has(SHOW_CPU_CORES);
-                case 3: return has(SHOW_RAM) || has(SHOW_SWAP);
-                case 4: return has(SHOW_GRAPH) || has(SHOW_FRAMETIME);
-                case 5: return has(SHOW_BATTERY) || has(SHOW_BAT_POWER) || has(SHOW_BAT_TIME);
-                case 6: return has(SHOW_CPU_CORES) && sMetrics != null && sMetrics.coreLoadValid;  // /proc/stat 被拦时不挂空卡
-                case 7: return true;  // \u673a\u578b\u5e38\u663e\uff0cENV \u5361\u4e0d\u6298\u53e0
-            }
-            return false;
-        }
-
-        private LinearGradient cardGrad;
-        private float cardGradH = -1;
-
-        private void drawCardBg(Canvas canvas, RectF r) {
-            if (cardGrad == null || Math.abs(cardGradH - r.height()) > 1) {
-                cardGrad = new LinearGradient(0, r.top, 0, r.bottom, 0xE6161424, 0xE60A0812, Shader.TileMode.CLAMP);
-                cardGradH = r.height();
-            }
-            bgPaint.setShader(cardGrad);
-            canvas.drawRoundRect(r, 9 * dp, 9 * dp, bgPaint);
+        private void drawDetailPanel(Canvas canvas, SystemMetrics m, FrameTracker t, float w, float h) {
+            float rr = 16 * dp;
+            bgRect.set(0, 0, w, h);
+            bgPaint.setShader(scrimGrad(3, w, h));
+            canvas.drawRoundRect(bgRect, rr, rr, bgPaint);
             bgPaint.setShader(null);
             strokePaint.setStrokeWidth(1);
-            strokePaint.setColor(0x2AFFFFFF);
-            canvas.drawRoundRect(r, 9 * dp, 9 * dp, strokePaint);
-            paint.setColor(0x14FFFFFF);
+            strokePaint.setColor(0x26FFFFFF);
+            canvas.drawRoundRect(bgRect, rr, rr, strokePaint);
+
+            float padL = 20 * dp, padR = 20 * dp;
+            float innerW = w - padL - padR;
+            float colW = innerW / 3f;
+            float sep1 = padL + colW, sep2 = padL + 2 * colW;
+            float sepY = h * 0.5f;
+            paint.setColor(0x1FFFFFFF);
             paint.setStrokeWidth(1);
-            canvas.drawLine(r.left + 10 * dp, r.top + 0.5f, r.right - 10 * dp, r.top + 0.5f, paint);
-        }
+            canvas.drawLine(sep1, 18 * dp, sep1, h - 18 * dp, paint);
+            canvas.drawLine(sep2, 18 * dp, sep2, h - 18 * dp, paint);
+            canvas.drawLine(padL, sepY, w - padR, sepY, paint);
 
-        private final int[] cardSlot = new int[8];
+            float[] bx = { padL, sep1 + 14 * dp, sep2 + 14 * dp };
+            float[] br = { sep1 - 12 * dp, sep2 - 12 * dp, w - padR };
+            float[] bw = { br[0] - bx[0], br[1] - bx[1], br[2] - bx[2] };
 
-        private void drawCanvasForm(Canvas canvas, SystemMetrics m, FrameTracker t) {
-            float cw = 108 * dp, ch = 100 * dp, gap = 8 * dp;
-            int slot = 0;
-            for (int i = 0; i < 8; i++) {
-                if (!canvasCardVisible(i)) { cardRects[i] = null; cardSlot[i] = -1; continue; }
-                cardSlot[i] = slot;
-                float x = (slot % 4) * (cw + gap) + cardDX[i];
-                float y = (slot / 4) * (ch + gap) + cardDY[i];
-                slot++;
-                cardRects[i] = new RectF(x, y, x + cw, y + ch);
-                drawCardBg(canvas, cardRects[i]);
-                float tx = x + 8 * dp;
-                float ty = y + 6 * dp + smallTextSize;
-                float ry;
-                StringBuilder v;
-                switch (i) {
-                    case 0: { // 帧质量
-                        formLabel(canvas, "FRAME", tx, ty, smallTextSize);
-                        ry = ty;
-                        if (has(SHOW_FPS)) {
-                            String fps = String.valueOf(Math.round(displayFps(t)));
-                            ry += 26 * dp;
-                            formText(canvas, fps, tx, ry, fpsTextSize + 8, fpsColor(displayFps(t)));
-                        }
-                        if (has(SHOW_FRAMETIME) || (has(SHOW_FPS) && t.getExternalFps() > t.fps * 1.1 && t.fps > 0)) {
-                            ry += 16 * dp;
-                            v = new StringBuilder(16);
-                            if (has(SHOW_FRAMETIME)) v.append(fmt1(t.frameTime)).append("ms");
-                            if (has(SHOW_FPS) && t.getExternalFps() > t.fps * 1.1 && t.fps > 0) {
-                                if (v.length() > 0) v.append(" · ");
-                                v.append("FG\u00d7").append(fmt0(t.getExternalFps() / t.fps));
-                            }
-                            formLabel(canvas, v.toString(), tx, ry, smallTextSize);
-                        }
-                        if (has(SHOW_AVG_FPS) || has(SHOW_1PC_LOW) || has(SHOW_01PC_LOW)) {
-                            // 108dp 卡片一行放不下 AVG+1%+0.1%，0.1% 单独一行，不再溢出卡片压到右边
-                            ry += 16 * dp;
-                            v = new StringBuilder(24);
-                            if (has(SHOW_AVG_FPS)) v.append("AVG ").append(fmt0(t.avgFps));
-                            if (has(SHOW_1PC_LOW)) { if (v.length() > 0) v.append(" · "); v.append("1% ").append(fmt0(t.low1)); }
-                            formLabel(canvas, v.toString(), tx, ry, smallTextSize);
-                            if (has(SHOW_01PC_LOW)) {
-                                ry += 14 * dp;
-                                formLabel(canvas, "0.1% " + fmt0(t.low01), tx, ry, smallTextSize);
-                            }
-                        }
-                        break;
-                    }
-                    case 1: // GPU
-                    case 2: { // CPU
-                        boolean gpu = (i == 1);
-                        formLabel(canvas, gpu ? "GPU" : "CPU", tx, ty, smallTextSize);
-                        // v4.1: CPU 主值优先整机口径，拿不到才用进程口径；标题行右侧标出口径，不再把进程负载写成 CPU
-                        if (!gpu) {
-                            String scope = m.sysCpuLoad >= 0 ? "\u6574\u673a" : "\u8fdb\u7a0b";
-                            formLabel(canvas, scope, tx + cw - 16 * dp - textW(scope, smallTextSize - 1), ty, smallTextSize - 1);
-                        }
-                        ry = ty;
-                        int loadFlag = gpu ? SHOW_GPU_LOAD : SHOW_CPU_LOAD;
-                        int tempFlag = gpu ? SHOW_GPU_TEMP : SHOW_CPU_TEMP;
-                        int clockFlag = gpu ? SHOW_GPU_CLOCK : SHOW_CPU_CLOCK;
-                        int extraFlag = gpu ? SHOW_VRAM : SHOW_CPU_CORES;
-                        int loadVal = gpu ? m.gpuLoad : cpuMainLoad(m);
-                        float tempVal = gpu ? m.gpuTemp : m.cpuTemp;
-                        int bigColor = gpu ? C_GPU : C_CPU;
-                        boolean bigLoad = has(loadFlag) && loadVal >= 0;
-                        // 拿不到负载（本机 GPU 使用率读不到）时把温度当主数值，卡片不会只剩一行小字显得空
-                        boolean bigTemp = !bigLoad && has(tempFlag) && tempVal >= 0;
-                        if (bigLoad || bigTemp) {
-                            ry += 24 * dp;
-                            formText(canvas, bigLoad ? loadVal + "%" : fmt1(tempVal) + "\u00b0C", tx, ry, fpsTextSize, bigColor);
-                            if (bigLoad) {
-                                ry += 8 * dp;
-                                canvas.save();
-                                canvas.translate(tx, ry);
-                                drawerBar(canvas, 0, 0, cw - 16 * dp, loadVal / 100f, bigColor);
-                                canvas.restore();
-                            }
-                        }
-                        v = new StringBuilder(16);
-                        if (has(tempFlag) && !bigTemp) {
-                            if (gpu) { if (m.gpuTemp >= 0) appVal(v, fmt1(m.gpuTemp) + "\u00b0C"); }
-                            else { if (m.cpuTemp >= 0) appVal(v, fmt1(m.cpuTemp) + "\u00b0C"); }
-                        }
-                        if (has(clockFlag)) {
-                            if (gpu) { if (m.gpuClock >= 0) appVal(v, m.gpuClock + "M"); }
-                            else { if (m.cpuClock >= 0) appVal(v, (m.cpuClock / 1000f) + "G"); }
-                        }
-                        if (v.length() > 0) { ry += 16 * dp; formLabel(canvas, v.toString(), tx, ry, smallTextSize); }
-                        v = new StringBuilder(16);
-                        if (gpu) {
-                            if (has(extraFlag) && m.vramGib >= 0) v.append("GPU\u5185\u5b58 ").append(fmt1(m.vramGib)).append("G");
-                        } else {
-                            if (has(extraFlag) && m.sysCpuLoad >= 0 && m.cpuLoad >= 0) v.append("\u8fdb\u7a0b ").append(m.cpuLoad).append("%");
-                        }
-                        if (v.length() > 0) { ry += 14 * dp; formLabel(canvas, v.toString(), tx, ry, smallTextSize); }
-                        break;
-                    }
-                    case 3: { // 内存
-                        formLabel(canvas, "MEMORY", tx, ty, smallTextSize);
-                        ry = ty;
-                        if (has(SHOW_RAM)) {
-                            ry += 24 * dp;
-                            formText(canvas, fmt1(m.ramGib) + "G", tx, ry, fpsTextSize, C_RAM);
-                            ry += 8 * dp;
-                            canvas.save();
-                            canvas.translate(tx, ry);
-                            drawerBar(canvas, 0, 0, cw - 16 * dp, m.ramPercent / 100f, C_RAM);
-                            canvas.restore();
-                            ry += 16 * dp;
-                            formLabel(canvas, "\u5360\u7528 " + m.ramPercent + "%", tx, ry, smallTextSize);
-                        }
-                        if (has(SHOW_SWAP)) {
-                            ry += 14 * dp;
-                            formLabel(canvas, "Swap " + (m.swapGib >= 0 ? fmt1(m.swapGib) + "G" : "-"), tx, ry, smallTextSize);
-                        }
-                        break;
-                    }
-                    case 4: { // 帧时间直方图
-                        formLabel(canvas, "FRAMETIME", tx, ty, smallTextSize);
-                        // 标题和 min/max 原来挤在同一行叠字，改成第二行左右分列
-                        float t2 = ty + 12 * dp;
-                        formLabel(canvas, "min " + fmt1(t.minFrameMs), tx, t2, smallTextSize - 1);
-                        String mx = "max " + fmt1(t.maxFrameMs) + "ms";
-                        formLabel(canvas, mx, tx + cw - 16 * dp - textW(mx, smallTextSize - 1), t2, smallTextSize - 1);
-                        drawHistogram(canvas, tx, t2 + 6 * dp, cw - 16 * dp, 44 * dp, t);
-                        break;
-                    }
-                    case 5: { // 电源
-                        formLabel(canvas, "POWER", tx, ty, smallTextSize);
-                        ry = ty;
-                        if (has(SHOW_BATTERY)) {
-                            String pv = m.batPercent + "%";
-                            ry += 18 * dp;
-                            formLabel(canvas, "\u7535\u91cf", tx, ry, smallTextSize);
-                            formText(canvas, pv, tx + cw - 16 * dp - textW(pv, smallTextSize), ry, smallTextSize, C_BAT);
-                            if (m.batTemp >= 0) {
-                                String bv = fmt1(m.batTemp) + "\u00b0C";
-                                ry += 15 * dp;
-                                formLabel(canvas, "\u7535\u6c60\u6e29\u5ea6", tx, ry, smallTextSize);
-                                formText(canvas, bv, tx + cw - 16 * dp - textW(bv, smallTextSize), ry, smallTextSize, C_BAT);
-                            }
-                        }
-                        if (has(SHOW_BAT_POWER) && m.batPower >= 0) {
-                            String pw = fmtPower(m.batPower);
-                            ry += 15 * dp;
-                            formLabel(canvas, "\u529f\u8017", tx, ry, smallTextSize);
-                            formText(canvas, pw, tx + cw - 16 * dp - textW(pw, smallTextSize), ry, smallTextSize, C_BAT);
-                        }
-                        if (has(SHOW_BAT_TIME) && m.batTimeMin >= 0) {
-                            String bt = fmtTime((int) m.batTimeMin);
-                            ry += 15 * dp;
-                            formLabel(canvas, "\u5269\u4f59", tx, ry, smallTextSize);
-                            formText(canvas, bt, tx + cw - 16 * dp - textW(bt, smallTextSize), ry, smallTextSize, C_BAT);
-                        }
-                        ry += 15 * dp;
-                        formLabel(canvas, "\u6e29\u63a7 " + (m.thermalStatus == 0 ? "\u6b63\u5e38" : "\u8282\u6d41" + m.thermalStatus), tx, ry, smallTextSize);
-                        break;
-                    }
-                    case 6: { // 每核负载
-                        formLabel(canvas, "CORES", tx, ty, smallTextSize);
-                        ry = ty + 18 * dp;
-                        float cellW = (cw - 16 * dp) / 4f;
-                        for (int ci = 0; ci < m.coreLoad.length && ci < 8; ci++) {
-                            float px = tx + (ci % 4) * cellW;
-                            float py = ry + (ci / 4) * 24 * dp;
-                            formLabel(canvas, "C" + ci, px, py, smallTextSize);
-                            formText(canvas, m.coreLoadValid ? m.coreLoad[ci] + "%" : "-", px, py + 12 * dp, smallTextSize, C_CPU);
-                        }
-                        if (m.coreLoad.length > 8) {
-                            formLabel(canvas, "+" + (m.coreLoad.length - 8), tx + cw - 26 * dp, ty, smallTextSize);
-                        }
-                        break;
-                    }
-                    case 7: { // 环境·会话
-                        formLabel(canvas, "ENV", tx, ty, smallTextSize);
-                        ry = ty;
-                        if (has(SHOW_DX_VERSION) && !sDxVersion.isEmpty()) {
-                            ry += 18 * dp;
-                            formLabel(canvas, "\u6e32\u67d3", tx, ry, smallTextSize);
-                            formText(canvas, sDxVersion, tx + cw - 16 * dp - textW(sDxVersion, smallTextSize), ry, smallTextSize, C_DIM);
-                        }
-                        String wv = wineValue();
-                        if (has(SHOW_WINE_VERSION) && !"-".equals(wv)) {
-                            ry += 15 * dp;
-                            formLabel(canvas, wineLabel(), tx, ry, smallTextSize);
-                            formText(canvas, wv, tx + cw - 16 * dp - textW(wv, smallTextSize), ry, smallTextSize, C_DIM);
-                        }
-                        if ((has(SHOW_RESOLUTION) || has(SHOW_REFRESH_RATE)) && !sResolution.isEmpty()) {
-                            ry += 15 * dp;
-                            formLabel(canvas, "\u5206\u8fa8\u7387", tx, ry, smallTextSize);
-                            formText(canvas, sResolution, tx + cw - 16 * dp - textW(sResolution, smallTextSize), ry, smallTextSize, C_DIM);
-                        }
-                        if (!m.gpuName.isEmpty()) {
-                            ry += 15 * dp;
-                            formLabel(canvas, "GPU", tx, ry, smallTextSize);
-                            String gn = fitText(m.gpuName, cw - 46 * dp, smallTextSize);
-                            formText(canvas, gn, tx + cw - 16 * dp - textW(gn, smallTextSize), ry, smallTextSize, C_DIM);
-                        }
-                        break;
-                    }
-                }
-            }
-        }
+            float hy1 = 33 * dp, hy2 = sepY + 22 * dp;
+            int bigSize = tBig + (int) (8 * dp);
+            float b1 = hy1 + 48 * dp;
 
+            cellHeader(canvas, bx[0], hy1, "FRAME");
+            cellHeader(canvas, bx[1], hy1, "GPU");
+            cellHeader(canvas, bx[2], hy1, "CPU");
+            cellHeader(canvas, bx[0], hy2, "MEMORY");
+            cellHeader(canvas, bx[1], hy2, "POWER");
+            cellHeader(canvas, bx[2], hy2, "ENV");
 
-        /** FORM_RIBBON 边缘遥测带：主带 + 点按展开副带 */
-        /** FORM_RIBBON 边缘遥测带：主带 + 点按展开副带；逐值开关生效，关闭项整项移除 */
-        private float ribbonNeedW = 0;
-
-        private void drawRibbonForm(Canvas canvas, SystemMetrics m, FrameTracker t, float w) {
-            float bandH = 20 * dp;
-            float bodyH = bandH + (ribbonExpanded ? 16 * dp : 0);
-            // 以前是贴边的纯黑直角长条，亮背景上就是一道黑框；改成和面板一致的圆角玻璃底
-            bgRect.set(0, 0, w, bodyH);
-            drawPanelBg(canvas, w, bodyH);
-            bgRect.set(0, 0, w, bodyH);
-            if (ribbonExpanded) {
-                paint.setColor(0x1FFFFFFF);
-                paint.setStrokeWidth(1);
-                canvas.drawLine(12 * dp, bandH, w - 12 * dp, bandH, paint);
-            }
-            float x = 10 * dp, base = 14 * dp;
-            boolean drew = false;
+            // ---------- FRAME ----------
+            float fpsS = av(SM_FPS, (float) displayFps(t));
+            float fx = bx[0];
+            boolean hasBig = false;
             if (has(SHOW_FPS)) {
-                String fps = String.valueOf(Math.round(displayFps(t)));
-                x = ribbonItem(canvas, x, base, "", fps, fpsColor(displayFps(t)), fpsTextSize);
-                drew = true;
+                String fs = String.valueOf(Math.round(fpsS));
+                text(canvas, fs, fx, b1, bigSize, colByFps(fpsS), true);
+                fx += textW2(fs, bigSize, true) + 8 * dp;
+                hasBig = true;
             }
-            if (has(SHOW_GPU_LOAD) && m.gpuLoad >= 0) { x = ribbonItem(canvas, x, base, "GPU", m.gpuLoad + "%", C_GPU, textSize); drew = true; }
-            if (has(SHOW_CPU_LOAD) && m.sysCpuLoad >= 0) { x = ribbonItem(canvas, x, base, "CPU", m.sysCpuLoad + "%", C_CPU, textSize); drew = true; }
-            else if (has(SHOW_CPU_LOAD) && m.cpuLoad >= 0) { x = ribbonItem(canvas, x, base, "进程", m.cpuLoad + "%", C_CPU, textSize); drew = true; }
-            if (has(SHOW_RAM)) { x = ribbonItem(canvas, x, base, "RAM", fmt1(m.ramGib) + "G", C_RAM, textSize); drew = true; }
-            if (has(SHOW_BAT_POWER) && m.batPower >= 0) { x = ribbonItem(canvas, x, base, "功耗", fmtPower(m.batPower), C_BAT, textSize); drew = true; }
-            if (has(SHOW_FRAMETIME)) { x = ribbonItem(canvas, x, base, "帧时间", fmt1(t.frameTime) + "ms", C_FPS_GOOD, textSize); drew = true; }
-            // 微型趋势（帧时间直方图缩影）
+            if (has(SHOW_FRAMETIME)) {
+                String ft = fmt1(av(SM_FT, (float) t.frameTime)) + "ms";
+                if (hasBig) text(canvas, ft, fx, b1, tBody, ink(), true);
+                else text(canvas, ft, fx, b1, bigSize, colByFps(fpsS), true);
+            }
+            StringBuilder st = new StringBuilder(28);
+            if (has(SHOW_AVG_FPS)) st.append("AVG ").append(fmt0(av(SM_AVG, (float) t.avgFps)));
+            if (has(SHOW_1PC_LOW)) { if (st.length() > 0) st.append(" · "); st.append("1% ").append(fmt0(av(SM_L1, (float) t.low1))); }
+            if (has(SHOW_01PC_LOW)) { if (st.length() > 0) st.append(" · "); st.append("0.1% ").append(fmt0(av(SM_L01, (float) t.low01))); }
+            if (st.length() > 0) text(canvas, st.toString(), bx[0], hy1 + 65 * dp, tLabel, inkDim(), false);
+            if (has(SHOW_GRAPH)) drawSpark(canvas, bx[0], hy1 + 72 * dp, bw[0], 20 * dp, accent());
+
+            // ---------- GPU ----------
+            boolean gBigLoad = has(SHOW_GPU_LOAD) && m.gpuLoad >= 0;
+            boolean gBigTemp = !gBigLoad && has(SHOW_GPU_TEMP) && m.gpuTemp >= 0;
+            if (gBigLoad) {
+                float v = av(SM_GPU_L, m.gpuLoad);
+                text(canvas, Math.round(v) + "%", bx[1], b1, bigSize, colByLoad(v), true);
+            } else if (gBigTemp) {
+                float v = av(SM_GPU_T, m.gpuTemp);
+                text(canvas, fmt1(v) + "°C", bx[1], b1, bigSize, colByTemp(v), true);
+            } else if (!m.gpuName.isEmpty()) {
+                text(canvas, fitText(m.gpuName, bw[1], bigSize), bx[1], b1, tMid, ink(), true);
+            }
+            int gl = 0;
+            float ly = hy1 + 64 * dp;
+            if (!gBigTemp && has(SHOW_GPU_TEMP) && m.gpuTemp >= 0 && gl < 2) {
+                float v = av(SM_GPU_T, m.gpuTemp);
+                rowKV(canvas, bx[1], br[1], ly, "温度", fmt1(v) + "°C", colByTemp(v));
+                ly += 16 * dp; gl++;
+            }
+            if (!gBigLoad && has(SHOW_GPU_LOAD) && m.gpuLoad >= 0 && gl < 2) {
+                float v = av(SM_GPU_L, m.gpuLoad);
+                rowKV(canvas, bx[1], br[1], ly, "使用率", Math.round(v) + "%", colByLoad(v));
+                ly += 16 * dp; gl++;
+            }
+            if (has(SHOW_GPU_CLOCK) && m.gpuClock >= 0 && gl < 2) {
+                rowKV(canvas, bx[1], br[1], ly, "频率", m.gpuClock + "MHz", ink());
+                ly += 16 * dp; gl++;
+            }
+            if (has(SHOW_VRAM) && m.vramGib >= 0 && gl < 2) {
+                rowKV(canvas, bx[1], br[1], ly, "显存", fmt1(av(SM_VRAM, m.vramGib)) + "G", ink());
+                ly += 16 * dp; gl++;
+            }
+            if (gl == 0 && !m.gpuName.isEmpty()) {
+                rowKV(canvas, bx[1], br[1], ly, "型号", fitText(m.gpuName, bw[1] - 34 * dp, tBody), ink());
+            }
+
+            // ---------- CPU ----------
+            int cpuL = cpuMainLoad(m);
+            if (has(SHOW_CPU_LOAD) && cpuL >= 0) {
+                float v = av(SM_CPU_L, cpuL);
+                text(canvas, Math.round(v) + "%", bx[2], b1, bigSize, colByLoad(v), true);
+            }
+            String scope = m.sysCpuLoad >= 0 ? "整机" : "进程";
+            rightText(canvas, scope, br[2], hy1, tLabel, inkFaint(), false);
+            gl = 0;
+            ly = hy1 + 64 * dp;
+            if (m.sysCpuLoad >= 0 && has(SHOW_CPU_LOAD) && m.cpuLoad >= 0 && gl < 2) {
+                rowKV(canvas, bx[2], br[2], ly, "进程", m.cpuLoad + "%", ink());
+                ly += 16 * dp; gl++;
+            }
+            if (has(SHOW_CPU_TEMP) && m.cpuTemp >= 0 && gl < 2) {
+                float v = av(SM_CPU_T, m.cpuTemp);
+                rowKV(canvas, bx[2], br[2], ly, "温度", fmt1(v) + "°C", colByTemp(v));
+                ly += 16 * dp; gl++;
+            }
+            if (has(SHOW_CPU_CLOCK) && m.cpuClock >= 0 && gl < 2) {
+                rowKV(canvas, bx[2], br[2], ly, "频率", (m.cpuClock / 1000f) + "GHz", ink());
+                ly += 16 * dp; gl++;
+            }
+
+            // ---------- 第二行 ----------
+            float b2 = hy2 + 46 * dp;
+
+            // MEMORY
+            if (has(SHOW_RAM)) {
+                float ramG = av(SM_RAM_G, m.ramGib), ramP = av(SM_RAM_P, m.ramPercent);
+                text(canvas, fmt1(ramG) + "G", bx[0], b2, bigSize, ink(), true);
+                hairBar(canvas, bx[0], b2 + 8 * dp, bw[0], 3 * dp, ramP / 100f, barByLoad(ramP));
+                String avail = fmt1(Math.max(0f, m.ramTotalGib - ramG)) + "G";
+                rowKV(canvas, bx[0], br[0], b2 + 30 * dp, "占用", Math.round(ramP) + "% · 可用 " + avail, colByLoad(ramP));
+            }
+            if (has(SHOW_SWAP) && m.swapGib >= 0) {
+                rowKV(canvas, bx[0], br[0], b2 + 46 * dp, "Swap", fmt1(av(SM_SWAP, m.swapGib)) + "G", ink());
+            }
+
+            // POWER
+            if (has(SHOW_BAT_POWER) && m.batPower >= 0) {
+                text(canvas, fmtPower(av(SM_BAT_W, m.batPower)), bx[1], b2, bigSize, ink(), true);
+                if (has(SHOW_BATTERY)) {
+                    String bv = m.batPercent + "%" + (m.batTemp >= 0 ? " · 电池 " + fmt1(m.batTemp) + "°C" : "");
+                    rowKV(canvas, bx[1], br[1], b2 + 30 * dp, "电量", bv, ink());
+                }
+                StringBuilder th = new StringBuilder(16);
+                th.append(m.thermalStatus == 0 ? "正常" : "节流" + m.thermalStatus);
+                if (has(SHOW_BAT_TIME) && m.batTimeMin >= 0) th.append(" · ").append(fmtTime((int) m.batTimeMin));
+                rowKV(canvas, bx[1], br[1], b2 + 46 * dp, "温控", th.toString(), m.thermalStatus != 0 ? K_WARN : ink());
+            } else if (has(SHOW_BATTERY)) {
+                text(canvas, m.batPercent + "%", bx[1], b2, bigSize, m.batPercent <= 15 ? K_BAD : ink(), true);
+                if (m.batTemp >= 0) rowKV(canvas, bx[1], br[1], b2 + 30 * dp, "电池温度", fmt1(m.batTemp) + "°C", ink());
+                rowKV(canvas, bx[1], br[1], b2 + 46 * dp, "温控", m.thermalStatus == 0 ? "正常" : "节流" + m.thermalStatus, m.thermalStatus != 0 ? K_WARN : ink());
+            }
+
+            // ENV
+            String[] el = new String[6];
+            String[] ev = new String[6];
+            int en = 0;
+            String dx = has(SHOW_DX_VERSION) ? sDxVersion : "";
+            String eng = has(SHOW_ENGINE) ? sEngine : "";
+            String ren = dx;
+            if (!eng.isEmpty()) ren = ren.isEmpty() ? eng : ren + " · " + eng;
+            if (!ren.isEmpty()) { el[en] = "渲染"; ev[en++] = ren; }
+            String wv = has(SHOW_WINE_VERSION) ? wineValue() : "-";
+            if (!"-".equals(wv)) { el[en] = wineLabel(); ev[en++] = wv; }
+            if (has(SHOW_RESOLUTION) && !sResolution.isEmpty()) { el[en] = "分辨率"; ev[en++] = sResolution; }
+            if (has(SHOW_REFRESH_RATE) && m.refreshRate > 0) { el[en] = "刷新率"; ev[en++] = fmt0(m.refreshRate) + "Hz"; }
+            if (has(SHOW_DURATION)) { el[en] = "会话"; ev[en++] = fmtDuration(t.elapsedSec); }
+            float ey = hy2 + 26 * dp;
+            for (int i = 0; i < en && i < 5; i++) {
+                float maxV = bw[2] - textW2(el[i], tSmall, false) - 8 * dp;
+                rowKV(canvas, bx[2], br[2], ey, el[i], fitText(ev[i], maxV, tBody), ink());
+                ey += 16 * dp;
+            }
+        }
+
+        // ---------- 形态 4：遥测带 v2 ----------
+        private float ribbonNeedW = 0;
+        private boolean ribMeasure = false;
+
+        private float ribKVW(String label, String value) {
+            return textW2(label, tLabel, false) + 4 * dp + textW2(value, tBody, true);
+        }
+
+        private void drawRibbonV2(Canvas canvas, SystemMetrics m, FrameTracker t, float w, float h) {
+            float bandH = 24 * dp;
+            // 背景：两端渐隐的圆角带
+            bgRect.set(0, 0, w, h);
+            bgPaint.setShader(scrimGrad(4, w, h));
+            float rr = Math.min(h, bandH) / 2f;
+            canvas.drawRoundRect(bgRect, rr, rr, bgPaint);
+            bgPaint.setShader(null);
+
+            float base = 16.5f * dp;
+            // 副带内容（展开时上滑出现）：先把文字定下来，测宽与绘制共用
+            String[] sl = new String[10];
+            String[] sval = new String[10];
+            int[] scol = new int[10];
+            int sn = 0;
+            float sl1 = av(SM_L1, (float) t.low1), sl01 = av(SM_L01, (float) t.low01);
+            if (has(SHOW_1PC_LOW)) { sl[sn] = "1%"; sval[sn] = fmt0(sl1); scol[sn++] = ink(); }
+            if (has(SHOW_01PC_LOW)) { sl[sn] = "0.1%"; sval[sn] = fmt0(sl01); scol[sn++] = ink(); }
+            if (has(SHOW_GPU_TEMP) && m.gpuTemp >= 0) {
+                float v = av(SM_GPU_T, m.gpuTemp);
+                sl[sn] = "GPU温度"; sval[sn] = fmt1(v) + "°C"; scol[sn++] = colByTemp(v);
+            }
+            if (has(SHOW_CPU_TEMP) && m.cpuTemp >= 0) {
+                float v = av(SM_CPU_T, m.cpuTemp);
+                sl[sn] = "CPU温度"; sval[sn] = fmt1(v) + "°C"; scol[sn++] = colByTemp(v);
+            }
+            if (has(SHOW_BATTERY)) {
+                sl[sn] = "电量"; sval[sn] = m.batPercent + "%" + (m.batTemp >= 0 ? " " + fmt1(m.batTemp) + "°C" : ""); scol[sn++] = ink();
+            }
+            if (has(SHOW_GPU_CLOCK) && m.gpuClock >= 0) { sl[sn] = "GPU频率"; sval[sn] = m.gpuClock + "MHz"; scol[sn++] = ink(); }
+            if (has(SHOW_NETWORK) && m.netValid) {
+                sl[sn] = "网络"; sval[sn] = fmt1(m.netDownKB) + "↓ " + fmt1(m.netUpKB) + "↑K/s"; scol[sn++] = ink();
+            }
+            if (m.diskReadKBs >= 0 || m.diskWriteKBs >= 0) {
+                sl[sn] = "磁盘";
+                sval[sn] = (m.diskReadKBs >= 0 ? fmt1(m.diskReadKBs / 1024f) : "-") + "↓ "
+                        + (m.diskWriteKBs >= 0 ? fmt1(m.diskWriteKBs / 1024f) : "-") + "↑M/s";
+                scol[sn++] = ink();
+            }
+            sl[sn] = "温控"; sval[sn] = m.thermalStatus == 0 ? "正常" : "节流" + m.thermalStatus;
+            scol[sn++] = m.thermalStatus != 0 ? K_WARN : ink();
+            String wv2 = wineValue();
+            if (has(SHOW_WINE_VERSION) && !"-".equals(wv2)) { sl[sn] = wineLabel(); sval[sn] = wv2; scol[sn++] = ink(); }
+
+            float subNeed = 14 * dp;
+            for (int i = 0; i < sn; i++) subNeed += (i == 0 ? 0 : 14 * dp) + ribKVW(sl[i], sval[i]);
+            subNeed += 14 * dp;
+
+            // 尾部：右对齐小字
+            StringBuilder tail = new StringBuilder(24);
+            if (has(SHOW_DX_VERSION) && !sDxVersion.isEmpty()) tail.append(sDxVersion);
+            if ((has(SHOW_RESOLUTION) || has(SHOW_REFRESH_RATE)) && !sResolution.isEmpty()) {
+                if (tail.length() > 0) tail.append(" · ");
+                tail.append(sResolution);
+            }
+            if (has(SHOW_DURATION)) { if (tail.length() > 0) tail.append(" · "); tail.append(fmtDuration(t.elapsedSec)); }
+            String ts = tail.toString();
+
+            ribMeasure = true;
+            float endX = ribbonMain(null, m, t, 14 * dp, base);
+            ribMeasure = false;
+            float tailW = ts.isEmpty() ? 0 : textW2(ts, tLabel, false);
+            float mainNeed = endX + (tailW > 0 ? 14 * dp + tailW : 0) + 14 * dp;
+            float need = Math.max(mainNeed, subNeed);
+            long nowMs = SystemClock.uptimeMillis();
+            if (need >= ribbonNeedW || nowMs - ribbonHoldAt > 6000) { ribbonNeedW = need; ribbonHoldAt = nowMs; }
+
+            ribbonMain(canvas, m, t, 14 * dp, base);
+            // 只有放得下才画尾部，避免被夹屏后压住主带
+            if (tailW > 0 && endX + 14 * dp + tailW <= w + 0.5f) rightText(canvas, ts, w - 14 * dp, base, tLabel, inkDim(), false);
+
+            // 展开副带：裁剪+上滑揭示
+            if (ribbonAnim > 0.01f && h > bandH + 1) {
+                canvas.save();
+                canvas.clipRect(0, bandH - 1, w, h);
+                canvas.translate(0, -(1f - ribbonAnim) * 10 * dp);
+                float sb = bandH + 13.5f * dp;
+                float sx = 14 * dp;
+                float limit = w - 8 * dp;
+                for (int i = 0; i < sn; i++) {
+                    if (i > 0) {
+                        if (!ribMeasure) {
+                            paint.setColor(0x2EFFFFFF);
+                            paint.setStrokeWidth(1);
+                            paint.setStyle(Paint.Style.STROKE);
+                            canvas.drawLine(sx + 7 * dp, sb - 10 * dp, sx + 7 * dp, sb - 1.5f * dp, paint);
+                            paint.setStyle(Paint.Style.FILL);
+                        }
+                        sx += 14 * dp;
+                    }
+                    float iw = ribKVW(sl[i], sval[i]);
+                    if (sx + iw > limit) break;
+                    text(canvas, sl[i], sx, sb, tLabel, inkDim(), false);
+                    text(canvas, sval[i], sx + textW2(sl[i], tLabel, false) + 4 * dp, sb, tBody, scol[i], true);
+                    sx += iw;
+                }
+                canvas.restore();
+            }
+        }
+
+        /** 主带内容（测量阶段 c=null，只累加宽度） */
+        private float ribbonMain(Canvas c, SystemMetrics m, FrameTracker t, float x, float base) {
+            boolean any = false;
+            if (has(SHOW_FPS)) {
+                float fpsS = av(SM_FPS, (float) displayFps(t));
+                int col = colByFps(fpsS);
+                if (!ribMeasure) {
+                    bgPaint.setColor(col);
+                    c.drawCircle(x + 3 * dp, base - 4.6f * dp, 2.6f * dp, bgPaint);
+                }
+                x += 10 * dp;
+                String fpsStr = String.valueOf(Math.round(fpsS));
+                int fs = tMid + (int) (2 * dp);
+                if (!ribMeasure) text(c, fpsStr, x, base, fs, col, true);
+                x += textW2(fpsStr, fs, true);
+                any = true;
+            }
+            if (has(SHOW_FRAMETIME)) {
+                x = ribGap(c, x, base, any);
+                x = ribKV(c, x, base, "帧时间", fmt1(av(SM_FT, (float) t.frameTime)) + "ms", ink());
+                any = true;
+            }
             if (has(SHOW_FRAMETIME)) {
                 int[] hist = t.getHistogram();
                 int total = t.getHistTotal();
                 if (total >= 10) {
                     float maxH = 1;
-                    for (int val : hist) if (val > maxH) maxH = val;
-                    float sx = x + 6 * dp, sw = 2.5f * dp, gap = 1.2f * dp;
+                    for (int v : hist) if (v > maxH) maxH = v;
+                    x = ribGap(c, x, base, any);
+                    float bw = 2.2f * dp, gap = 1.2f * dp, sx = x;
                     for (int i = 0; i < hist.length; i++) {
-                        float bh = (hist[i] / maxH) * 12 * dp + 1;
-                        bgPaint.setColor(i < 4 ? 0xBF4CAF50 : (i < 7 ? 0xBFFFC107 : 0xBFF44336));
-                        canvas.drawRect(sx, base - bh, sx + sw, base, bgPaint);
-                        sx += sw + gap;
+                        float f = av(SM_HIST + i, hist[i] / maxH);
+                        if (!ribMeasure) {
+                            float bh = Math.max(1f * dp, f * 11 * dp);
+                            int col = i < 4 ? accent() : (i < 7 ? K_WARN : K_BAD);
+                            bgPaint.setColor((col & 0xFFFFFF) | 0xB3000000);
+                            c.drawRect(sx, base - bh, sx + bw, base, bgPaint);
+                        }
+                        sx += bw + gap;
                     }
-                    x = sx + 6 * dp;
+                    x = sx - gap;
+                    any = true;
                 }
             }
-            float mainEnd = drew ? (x - 7 * dp) : 10 * dp;
-            StringBuilder tail = new StringBuilder();
-            if (has(SHOW_DX_VERSION) && !sDxVersion.isEmpty()) tail.append(sDxVersion).append(" · ");
-            if ((has(SHOW_RESOLUTION) || has(SHOW_REFRESH_RATE)) && !sResolution.isEmpty()) tail.append(sResolution).append(" · ");
-            if (has(SHOW_DURATION)) tail.append(fmtDuration(t.elapsedSec));
-            String ts = tail.toString();
-            float tailW = ts.isEmpty() ? 0 : textW(ts, smallTextSize);
-            float need = mainEnd;
-            if (tailW > 0) {
-                need += 16 * dp + tailW;
-                formLabel(canvas, ts, w - 10 * dp - tailW, base, smallTextSize);
+            int cpuL = cpuMainLoad(m);
+            if (has(SHOW_CPU_LOAD) && cpuL >= 0) {
+                float v = av(SM_CPU_L, cpuL);
+                x = ribGap(c, x, base, any);
+                x = ribKV(c, x, base, cpuMainLabel(m), Math.round(v) + "%", colByLoad(v));
+                any = true;
             }
-            need += 12 * dp;
-            if (ribbonExpanded) {
-                float b2 = bandH, base2 = b2 + 12 * dp;
-                float x2 = 10 * dp;
-                boolean drew2 = false;
-                if (has(SHOW_1PC_LOW)) { x2 = ribbonItem(canvas, x2, base2, "1%", fmt0(t.low1), C_DIM, smallTextSize); drew2 = true; }
-                if (has(SHOW_01PC_LOW)) { x2 = ribbonItem(canvas, x2, base2, "0.1%", fmt0(t.low01), C_DIM, smallTextSize); drew2 = true; }
-                if (has(SHOW_GPU_TEMP) && m.gpuTemp >= 0) { x2 = ribbonItem(canvas, x2, base2, "GPU温度", fmt1(m.gpuTemp) + "°C", C_GPU, smallTextSize); drew2 = true; }
-                if (has(SHOW_CPU_TEMP) && m.cpuTemp >= 0) { x2 = ribbonItem(canvas, x2, base2, "CPU温度", fmt1(m.cpuTemp) + "°C", C_CPU, smallTextSize); drew2 = true; }
-                if (has(SHOW_BATTERY)) { x2 = ribbonItem(canvas, x2, base2, "电量", m.batPercent + "%" + (m.batTemp >= 0 ? " " + fmt1(m.batTemp) + "°C" : ""), C_BAT, smallTextSize); drew2 = true; }
-                if (has(SHOW_NETWORK) && m.netValid) { x2 = ribbonItem(canvas, x2, base2, "网络", fmt1(m.netDownKB) + "↓ " + fmt1(m.netUpKB) + "↑K/s", C_DIM, smallTextSize); drew2 = true; }
-                // 磁盘/温控无独立开关常显；磁盘读不到就不占位
-                if (m.diskReadKBs >= 0 || m.diskWriteKBs >= 0) {
-                    x2 = ribbonItem(canvas, x2, base2, "磁盘",
-                            (m.diskReadKBs >= 0 ? fmt1(m.diskReadKBs / 1024f) : "-") + "↓ " + (m.diskWriteKBs >= 0 ? fmt1(m.diskWriteKBs / 1024f) : "-") + "↑M/s",
-                            C_DIM, smallTextSize);
-                    drew2 = true;
-                }
-                x2 = ribbonItem(canvas, x2, base2, "温控", m.thermalStatus == 0 ? "正常" : "节流" + m.thermalStatus, C_DIM, smallTextSize);
-                drew2 = true;
-                String wv2 = wineValue();
-                if (has(SHOW_WINE_VERSION) && !"-".equals(wv2)) { x2 = ribbonItem(canvas, x2, base2, wineLabel(), wv2, C_DIM, smallTextSize); drew2 = true; }
-                if (drew2) need = Math.max(need, x2 - 7 * dp + 12 * dp);
+            if (has(SHOW_RAM)) {
+                x = ribGap(c, x, base, any);
+                x = ribKV(c, x, base, "内存", fmt1(av(SM_RAM_G, m.ramGib)) + "G", ink());
+                any = true;
             }
-            // v4.1: 带状宽度同样带粘滞，变窄要 6s 后才收（读数位数变化不再让整条宽度跳）
-            long nowMs = SystemClock.uptimeMillis();
-            if (need >= ribbonNeedW || nowMs - ribbonHoldAt > 6000) { ribbonNeedW = need; ribbonHoldAt = nowMs; }
+            if (has(SHOW_BAT_POWER) && m.batPower >= 0) {
+                x = ribGap(c, x, base, any);
+                x = ribKV(c, x, base, "功耗", fmtPower(av(SM_BAT_W, m.batPower)), ink());
+                any = true;
+            }
+            if (has(SHOW_GPU_TEMP) && m.gpuTemp >= 0) {
+                float v = av(SM_GPU_T, m.gpuTemp);
+                x = ribGap(c, x, base, any);
+                x = ribKV(c, x, base, "GPU", fmt1(v) + "°C", colByTemp(v));
+                any = true;
+            }
+            return x;
         }
 
-        private float ribbonItem(Canvas canvas, float x, float base, String label, String value, int color, int size) {
-            float lx = x;
-            if (label != null && !label.isEmpty()) {
-                formLabel(canvas, label, lx, base, size);
-                lx += textW(label, size) + 3 * dp;
+        private float ribGap(Canvas c, float x, float base, boolean any) {
+            if (!any) return x;
+            if (!ribMeasure) {
+                paint.setColor(0x2EFFFFFF);
+                paint.setStrokeWidth(1);
+                paint.setStyle(Paint.Style.STROKE);
+                c.drawLine(x + 7 * dp, base - 10 * dp, x + 7 * dp, base - 1.5f * dp, paint);
+                paint.setStyle(Paint.Style.FILL);
             }
-            formText(canvas, value, lx, base, size, color);
-            lx += textW(value, size) + 7 * dp;
-            paint.setColor(0x2EFFFFFF);
-            paint.setStrokeWidth(1);
-            canvas.drawLine(lx - 3.5f * dp, base - size, lx - 3.5f * dp, base + 2 * dp, paint);
-            return lx;
+            return x + 14 * dp;
+        }
+        private float ribKV(Canvas c, float x, float base, String label, String value, int valueColor) {
+            if (!ribMeasure) text(c, label, x, base, tLabel, inkDim(), false);
+            x += textW2(label, tLabel, false) + 4 * dp;
+            if (!ribMeasure) text(c, value, x, base, tBody, valueColor, true);
+            x += textW2(value, tBody, true);
+            return x;
         }
 
         // ==================== v3.5 仪表盘进度条 ====================
@@ -2705,6 +2941,7 @@ public final class WinlatorHUD {
         }
 
         void pushGraph(double fps) {
+            graphStampMs = SystemClock.uptimeMillis();
             graphData[graphIdx] = (float) fps;
             graphIdx = (graphIdx + 1) % graphData.length;
             if (graphCount < graphData.length) graphCount++;
