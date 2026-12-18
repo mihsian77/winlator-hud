@@ -1413,7 +1413,7 @@ jobs:
           **方式一：MT 管理器（推荐普通用户）**
           1. 下载 WinlatorHUD-$VERSION.dex
           2. 用 MT 管理器打开目标 Winlator APK，将 dex 合并为 classes2.dex
-          3. 在主 Activity onCreate 末尾添加: invoke-static {p0}, Lcom/winlator/hud/WinlatorHUD;->init(Landroid/content/Context;)V
+          3. 在主 Activity onCreate 末尾添加: invoke-static {p0}, Lcom/winlator/hud/WinlatorHUD;->init(Landroid/app/Activity;)Z
           4. 在渲染循环中添加: invoke-static {}, Lcom/winlator/hud/WinlatorHUD;->recordFrame()V
           5. 保存签名后安装
 
@@ -1423,7 +1423,7 @@ jobs:
           3. 代码中调用 WinlatorHUD.init(this) 和 WinlatorHUD.recordFrame()
 
           ### 兼容性
-          Android API 24+ / Winlator 全版本 / Adreno 完全支持
+          Android API 24+ / Winlator 全版本 / GPU 多厂商 sysfs 探测（Adreno / Mali / PowerVR / MediaTek / Exynos），指标覆盖随机型节点差异
           NOTES_EOF
 
       - name: Create Release
