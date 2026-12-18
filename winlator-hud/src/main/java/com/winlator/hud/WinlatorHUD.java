@@ -2096,6 +2096,9 @@ private final int[] cardSlot = new int[8];   // 触摸代码仍引用；新详�
         /** 功耗：只报瓦数。电量变化的 %/h 要看电池容量才换算得回来，和充电器标的 W 对不上，不上屏 */
         private String batPowerText(SystemMetrics m) {
             if (m.batPower < 0) return "";
+            // 满电后充电 IC 会切到涓流，读出来只有 0.1W 上下。这个数字对看 HUD 的人没有信息量，
+            // 但直接隐藏又像丢了数据，所以照实说它是涓流
+            if (m.charging && m.batPower < 0.5f) return "涓流";
             return fmt1(m.batPower) + "W";
         }
 
