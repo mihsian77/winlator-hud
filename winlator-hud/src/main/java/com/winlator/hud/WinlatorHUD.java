@@ -46,6 +46,7 @@ import android.graphics.Color;
 import android.graphics.LinearGradient;
 import android.graphics.Shader;
 import android.graphics.Paint;
+import android.graphics.Path;
 import android.graphics.PixelFormat;
 import android.graphics.RectF;
 import android.graphics.Typeface;
@@ -753,9 +754,12 @@ public final class WinlatorHUD {
         private final Paint lockPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final RectF bgRect = new RectF();
         private final StringBuilder sb = new StringBuilder(64);
+        // v4.1: 120 点 × 500ms 采样 = 60s 帧率趋势；两个 Path 复用，避免每次绘制分配
         private final float[] graphData = new float[120];
         private int graphIdx = 0;
         private int graphCount = 0;
+        private final Path graphPath = new Path();
+        private final Path graphFillPath = new Path();
 
         // 锁定徽章动画状态
         private long lockFadeStart = 0;
@@ -890,13 +894,13 @@ public final class WinlatorHUD {
                     break;
                 case FORM_RIBBON: // 遥测带：主带+展开副带
                     mask = SHOW_FRAMETIME | SHOW_FPS | SHOW_GPU_LOAD | SHOW_CPU_LOAD | SHOW_RAM | SHOW_BAT_POWER
-                         | SHOW_1PC_LOW | SHOW_GPU_TEMP | SHOW_CPU_TEMP | SHOW_BATTERY | SHOW_NETWORK
+                         | SHOW_1PC_LOW | SHOW_01PC_LOW | SHOW_GPU_TEMP | SHOW_CPU_TEMP | SHOW_BATTERY | SHOW_NETWORK
                          | SHOW_WINE_VERSION | SHOW_DX_VERSION | SHOW_RESOLUTION | SHOW_REFRESH_RATE | SHOW_DURATION;
                     break;
                 case FORM_HANDHELD: // 掌机仪表
                 default:
                     f = (f >= FORM_HANDHELD && f <= FORM_RIBBON) ? f : FORM_HANDHELD;
-                    mask = SHOW_FRAMETIME | SHOW_FPS | SHOW_AVG_FPS | SHOW_1PC_LOW | SHOW_01PC_LOW | SHOW_GPU_LOAD | SHOW_GPU_TEMP | SHOW_GPU_CLOCK | SHOW_VRAM
+                    mask = SHOW_FRAMETIME | SHOW_FPS | SHOW_AVG_FPS | SHOW_1PC_LOW | SHOW_01PC_LOW | SHOW_GRAPH | SHOW_GPU_LOAD | SHOW_GPU_TEMP | SHOW_GPU_CLOCK | SHOW_VRAM
                          | SHOW_CPU_LOAD | SHOW_CPU_TEMP | SHOW_CPU_CLOCK | SHOW_CPU_CORES | SHOW_RAM | SHOW_SWAP
                          | SHOW_BATTERY | SHOW_BAT_POWER | SHOW_BAT_TIME | SHOW_NETWORK | SHOW_ENGINE | SHOW_DX_VERSION
                          | SHOW_WINE_VERSION | SHOW_RESOLUTION | SHOW_REFRESH_RATE | SHOW_DURATION;
@@ -1777,6 +1781,11 @@ public final class WinlatorHUD {
                 int sz = smallTextSize - 1;
                 formLabel(canvas, sub.toString(), cx - textW(sub.toString(), sz) / 2, 188 * dp, sz);
             }
+            // v4.1: 环下 60s 帧率折线（圆环底 ~159dp，统计行顶 ~180dp，中间 14dp 放折线）
+            if (has(SHOW_GRAPH)) {
+                float gw = 148 * dp, gh = 14 * dp;
+                drawGraph(canvas, cx - gw / 2, 163 * dp, gw, gh, t);
+            }
 
             // 左右两列按“层”对齐：同一层的左右两块从同一基线起画，下一层按两块里更高的那块往下推
             float colW = 100 * dp, colGap = 8 * dp;
@@ -2313,6 +2322,7 @@ public final class WinlatorHUD {
                 float x2 = 10 * dp;
                 boolean drew2 = false;
                 if (has(SHOW_1PC_LOW)) { x2 = ribbonItem(canvas, x2, base2, "1%", fmt0(t.low1), C_DIM, smallTextSize); drew2 = true; }
+                if (has(SHOW_01PC_LOW)) { x2 = ribbonItem(canvas, x2, base2, "0.1%", fmt0(t.low01), C_DIM, smallTextSize); drew2 = true; }
                 if (has(SHOW_GPU_TEMP) && m.gpuTemp >= 0) { x2 = ribbonItem(canvas, x2, base2, "GPU温度", fmt1(m.gpuTemp) + "°C", C_GPU, smallTextSize); drew2 = true; }
                 if (has(SHOW_CPU_TEMP) && m.cpuTemp >= 0) { x2 = ribbonItem(canvas, x2, base2, "CPU温度", fmt1(m.cpuTemp) + "°C", C_CPU, smallTextSize); drew2 = true; }
                 if (has(SHOW_BATTERY)) { x2 = ribbonItem(canvas, x2, base2, "电量", m.batPercent + "%" + (m.batTemp >= 0 ? " " + fmt1(m.batTemp) + "°C" : ""), C_BAT, smallTextSize); drew2 = true; }
@@ -2601,23 +2611,55 @@ public final class WinlatorHUD {
             bgPaint.setColor(C_GRAPH_BG);
             canvas.drawRoundRect(bgRect, 2, 2, bgPaint);
             bgPaint.setColor((bgAlpha << 24) | 0x000000);
-
-            if (graphCount < 2) return;
-            paint.setColor(C_GRAPH);
-            paint.setStrokeWidth(1.5f);
-            float maxFps = (float) Math.max(t.avgFps * 1.2, 60.0);
-            float stepX = w / Math.min(graphCount, graphData.length);
-            float lastX = x, lastY = y + h;
-            for (int i = 0; i < Math.min(graphCount, graphData.length); i++) {
-                int idx = (graphIdx - graphCount + i + graphData.length) % graphData.length;
-                float v = graphData[idx];
-                float px = x + i * stepX;
-                float py = y + h - (v / maxFps) * h;
-                py = Math.max(y, Math.min(y + h, py));
-                if (i > 0) canvas.drawLine(lastX, lastY, px, py, paint);
-                lastX = px; lastY = py;
+            int n = Math.min(graphCount, graphData.length);
+            if (n < 2) return;
+            // v4.1: 量程围绕窗口内的最小/最大帧率自适应（至少留 10fps 跨度、不跌破 0）。
+            // 原来固定 0~max 打底，满帧时折线整条贴着上边缘，下面填充糊成一块实心色块看不出趋势
+            float lo = Float.MAX_VALUE, hi = -Float.MAX_VALUE;
+            for (int i = 0; i < n; i++) {
+                float v = graphData[(graphIdx - n + i + graphData.length) % graphData.length];
+                if (v < lo) lo = v;
+                if (v > hi) hi = v;
             }
+            float mid = (lo + hi) / 2f;
+            float half = Math.max(hi - lo, 10f) * 0.6f;
+            float topFps = mid + half;
+            float bottomFps = Math.max(0f, mid - half);
+            float spanFps = Math.max(topFps - bottomFps, 1f);
+            float stepX = w / (graphData.length - 1);
+            float sx = x + w - (n - 1) * stepX;   // 最新点贴右端，历史向左铺开
+            graphPath.reset();
+            graphFillPath.reset();
+            float ex = sx, ey = y + h;
+            for (int i = 0; i < n; i++) {
+                float v = graphData[(graphIdx - n + i + graphData.length) % graphData.length];
+                float px = sx + i * stepX;
+                float py = y + h - ((v - bottomFps) / spanFps) * h;
+                py = Math.max(y + 1, Math.min(y + h - 1, py));
+                if (i == 0) {
+                    graphPath.moveTo(px, py);
+                    graphFillPath.moveTo(px, y + h);
+                    graphFillPath.lineTo(px, py);
+                } else {
+                    graphPath.lineTo(px, py);
+                    graphFillPath.lineTo(px, py);
+                }
+                ex = px; ey = py;
+            }
+            graphFillPath.lineTo(ex, y + h);
+            graphFillPath.close();
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(0x334CAF50);
+            canvas.drawPath(graphFillPath, paint);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(1.5f);
+            paint.setColor(C_GRAPH);
+            canvas.drawPath(graphPath, paint);
+            paint.setStyle(Paint.Style.FILL);
             paint.setStrokeWidth(1);
+            bgPaint.setColor(C_GRAPH);
+            canvas.drawCircle(ex, ey, 2.2f * dp, bgPaint);
+            bgPaint.setColor((bgAlpha << 24) | 0x000000);
         }
 
         void pushGraph(double fps) {
