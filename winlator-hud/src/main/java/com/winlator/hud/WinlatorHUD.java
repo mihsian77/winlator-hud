@@ -3424,8 +3424,11 @@ private final int[] cardSlot = new int[8];   // 触摸代码仍引用；新详�
         // ==================== 手势 ====================
         @Override
         public boolean onTouchEvent(MotionEvent ev) {
-            // v4.0 fix: 非编辑（movable=false）时整块触摸穿透，不能占着矩形区域把下面的按钮/游戏触摸全吞掉
-            if (!movable && form >= 0) return false;
+            // v4.0 fix: 非编辑（movable=false）时整块触摸穿透，不能占着矩形区域把下面的按钮/游戏触摸全吞掉。
+            // v4.4 fix: 遥测带的「点一下展开副带」是它唯一的交互，跟着一起被禁掉就永远展不开了
+            //（真机实测：默认锁定态下点带子毫无反应）。带子本身只有一条 24dp 高的胶囊，
+            // 吃掉这条上的触摸不会影响下面任何控件，所以只有它例外。
+            if (!movable && form >= 0 && form != FORM_RIBBON) return false;
             switch (ev.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
                     downX = ev.getRawX();
