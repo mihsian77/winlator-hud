@@ -742,6 +742,9 @@ public final class WinlatorHUD {
         private int topInset;
 
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        // v4.1: 字体直取系统 DroidSansMono（monospace 别名可能被字体包/主题换掉），值粗体 / 标签常规
+        private Typeface tfMono;
+        private Typeface tfMonoBold;
         private final Paint bgPaint = new Paint();
         private final Paint strokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint lockPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -784,6 +787,14 @@ public final class WinlatorHUD {
             super(ctx);
             DisplayMetrics dm = ctx.getResources().getDisplayMetrics();
             dp = dm.density;
+            Typeface baseTf = null;
+            try { baseTf = Typeface.createFromFile("/system/fonts/DroidSansMono.ttf"); } catch (Throwable ignored) { }
+            if (baseTf == null) { try { baseTf = Typeface.create("monospace", Typeface.NORMAL); } catch (Throwable ignored) { } }
+            if (baseTf == null) baseTf = Typeface.MONOSPACE;
+            tfMono = Typeface.create(baseTf, Typeface.NORMAL);
+            tfMonoBold = Typeface.create(baseTf, Typeface.BOLD);
+            paint.setTypeface(tfMono);
+            paint.setSubpixelText(true);
             textSize = sp(11);
             smallTextSize = sp(9);
             fpsTextSize = sp(16);
@@ -1248,7 +1259,7 @@ public final class WinlatorHUD {
             if (orientation == ORIENT_VERTICAL) {
                 SystemMetrics m = sMetrics;
                 FrameTracker t = sTracker;
-                paint.setTypeface(Typeface.MONOSPACE);
+                paint.setTypeface(tfMono);
                 float maxValW = 0;
                 paint.setTextSize(textSize);
                 String[] vals = {
@@ -1265,7 +1276,7 @@ public final class WinlatorHUD {
                 return (int)(42 * dp + maxValW);
             }
             java.util.ArrayList<Atom> atoms = buildHAtoms(sMetrics, sTracker);
-            paint.setTypeface(Typeface.MONOSPACE);
+            paint.setTypeface(tfMono);
             int rows = (density == DENSITY_COMPACT || density == DENSITY_NORMAL) ? 1 : 2;
             float maxW = 0;
             for (int r = 0; r < rows; r++) {
@@ -1373,6 +1384,7 @@ public final class WinlatorHUD {
             canvas.drawCircle(cx, cy - 1 * dp, r * 0.25f, lockPaint);
             canvas.drawRect(cx - r * 0.15f, cy - 1 * dp, cx + r * 0.15f, cy + r * 0.35f, lockPaint);
             // 锁定/解锁文字
+            paint.setTypeface(tfMono);
             paint.setColor(Color.argb(a, 255, 255, 255));
             paint.setTextSize(smallTextSize);
             String txt = lockFadeShowLocked ? "LOCK" : "UNLOCK";
@@ -1389,7 +1401,7 @@ public final class WinlatorHUD {
 
         // ==================== v3.8 数据源自检面板 ====================
         private void drawSelfCheck(Canvas canvas, SystemMetrics m, int availW) {
-            paint.setTypeface(Typeface.MONOSPACE);
+            paint.setTypeface(tfMono);
             float y = 0;
             float rowH = textSize + 4 * dp;
             int dotR = (int)(textSize * 0.28f);
@@ -1442,7 +1454,7 @@ public final class WinlatorHUD {
 
         // ==================== 横向横条绘制 ====================
         private void drawHorizontal(Canvas canvas, SystemMetrics m, FrameTracker t, int availW) {
-            paint.setTypeface(Typeface.MONOSPACE);
+            paint.setTypeface(tfMono);
             java.util.ArrayList<Atom> atoms = buildHAtoms(m, t);
             int rows = (density == DENSITY_COMPACT || density == DENSITY_NORMAL) ? 1 : 2;
             float y = 0;
@@ -1501,10 +1513,12 @@ public final class WinlatorHUD {
             }
             float lx = x;
             if (!label.isEmpty()) {
+                paint.setTypeface(tfMono);
                 paint.setColor(skinLabelColor());
                 canvas.drawText(label, lx, y + rowH - 4, paint);
                 lx += paint.measureText(label) + 3 * dp;
             }
+            paint.setTypeface(tfMonoBold);
             paint.setColor(skinValueColor(color));
             // v3.9: 长串截断（v4.0: 按未缩放内容宽度计算）
             float maxValW = (getWidth() / hudScale - pad * 2) - lx - 10 * dp;
@@ -1558,7 +1572,7 @@ public final class WinlatorHUD {
         }
 
         private void formText(Canvas c, String s, float x, float y, int size, int color) {
-            paint.setTypeface(Typeface.MONOSPACE);
+            paint.setTypeface(tfMonoBold);
             paint.setTextSize(size);
             paint.setColor(skinValueColor(color));
             if (glowEnabled && bgAlpha < 0x4D) {
@@ -1569,7 +1583,7 @@ public final class WinlatorHUD {
         }
 
         private void formLabel(Canvas c, String s, float x, float y, int size) {
-            paint.setTypeface(Typeface.MONOSPACE);
+            paint.setTypeface(tfMono);
             paint.setTextSize(size);
             paint.setColor(skinLabelColor());
             if (glowEnabled && bgAlpha < 0x4D) {
@@ -1595,7 +1609,7 @@ public final class WinlatorHUD {
         }
 
         private float textW(String s, int size) {
-            paint.setTypeface(Typeface.MONOSPACE);
+            paint.setTypeface(tfMono);
             paint.setTextSize(size);
             return paint.measureText(s);
         }
@@ -2364,7 +2378,7 @@ public final class WinlatorHUD {
         // ==================== 竖向竖列绘制 ====================
         private void drawVertical(Canvas canvas, SystemMetrics m, FrameTracker t) {
             float y = 0;
-            paint.setTypeface(Typeface.MONOSPACE);
+            paint.setTypeface(tfMono);
             paint.setTextSize(textSize);
 
             if (density == DENSITY_COMPACT) {
@@ -2511,9 +2525,11 @@ public final class WinlatorHUD {
         private float drawVRow(Canvas canvas, float y, String label, String value, int color, int size) {
             paint.setTextSize(size);
             if (!label.isEmpty()) {
+                paint.setTypeface(tfMono);
                 paint.setColor(C_LABEL);
                 canvas.drawText(label, 0, y + rowH - 4, paint);
             }
+            paint.setTypeface(tfMonoBold);
             paint.setColor(color);
             float valW = paint.measureText(value);
             float contentW = getWidth() - pad * 2;
