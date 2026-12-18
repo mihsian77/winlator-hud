@@ -16,20 +16,21 @@ WinlatorHUD 采用 Android UI 层叠加方案，在 SurfaceFlinger 合成阶段�
 |------|----------|
 | 渲染层 | android.view.View + Canvas 硬件加速绘制 |
 | 数据采集 | 独立 HandlerThread，500ms 采样周期，不阻塞渲染线程 |
-| 文本渲染 | 预格式化到可复用 StringBuilder，减少运行时内存分配 |
-| 帧统计 | 滑动窗口帧时间队列，支持 1% Low / 0.1% Low / stale 帧检测 |
+| 文本渲染 | 系统等宽字体 DroidSansMono（取不到退回 monospace），标签常规字重、数值合成粗体 + subpixel；预格式化到可复用 StringBuilder，减少运行时内存分配 |
+| 帧统计 | 240 帧滑动窗口，1% Low / 0.1% Low 每 200ms 重算；FPS 按 0.65s 时间常数 EMA 平滑，显示帧时间由平滑帧率换算 |
 | 布局引擎 | 值级布局原子 + 分组胶囊：关单值同组流式重排，整组空则撤胶囊，全关自动隐藏 |
 | 交互系统 | 单击循环密度、双击切换方向、长按锁定、拖拽移动（setHudMovable 开启后生效） |
 
 ### 数据采集能力
 
 - GPU 子系统：多厂商 sysfs 节点自动发现（Adreno / Mali / PowerVR / Xclipse / MediaTek GED），温区按 type 排优先级，支持使用率、频率、温度、显存三模式探测（kgsl own-pid / sysfs / ActivityManager）
-- CPU 子系统：进程口径使用率（/proc/pid/stat 的 utime+stime 对墙钟差分，默认自身进程，可指定游戏子进程）+ 每核心频率 + 两个 thermal 根的温区枚举（电池/充电/皮肤等非结温区排除，按 cpu-silicon / cpu-0 / cpuss / s5p-tmu / tsens 排序）
+- CPU 子系统：整机口径使用率优先（/proc/stat 差分，带每核负载），SELinux 拦了 /proc/stat 时退回进程口径（/proc/pid/stat 的 utime+stime 对墙钟差分，默认自身进程，可指定游戏子进程）并把标签标成「进程」；另有每核心频率 + 两个 thermal 根的温区枚举（电池/充电/皮肤等非结温区排除，按 cpu-silicon / cpu-0 / cpuss / s5p-tmu / tsens 排序）
 - 磁盘 I/O：按目标进程读 /proc/pid/io 读写速率；未显式指定时自动发现游戏 .exe 进程兜底，进程拿不到时显示 -，不拿宿主进程数据充数
 - 内存子系统：/proc/meminfo 实时解析 + Swap 统计
-- 电源管理：BatteryManager 状态监听 + 剩余时间指数平滑预测（alpha=0.65）
+- 电源管理：BatteryManager 状态监听；功耗按 CURRENT_NOW（µA）× 电压算，先 5 点中值滤波再做 EMA 平滑，读不到时整行隐藏而不是显示 0；剩余时间指数平滑预测（alpha=0.65）
 - 显示子系统：DisplayManager 刷新率实时同步（@120Hz 等）
-- 网络子系统：TrafficStats 累计流量统计
+- 网络子系统：TrafficStats 累计流量统计（EMA 平滑）
+- 读数平滑：负载 / 频率 / 网速 / 磁盘读写过 EMA，读数不再是 2Hz 的瞬时值；面板尺寸带 6s 粘滞，读数位数变化不会让面板来回抽
 
 ## 快速集成
 
@@ -71,14 +72,28 @@ WinlatorHUD.setHudOpacity(0.2f);
 WinlatorHUD.setSkin(WinlatorHUD.SKIN_NEON);
 ```
 
+### 系统悬浮窗模式
+
+不并入游戏 Activity、想盖在其他应用上方时用系统悬浮窗（需要「显示在其他应用上层」权限）：
+
+```java
+if (WinlatorHUD.canDrawOverlays(context)) {
+    WinlatorHUD.initOverlay(activity);                              // 或 initOverlay(activity, showMask, density, orientation)
+}
+WinlatorHUD.isOverlayMode();   // 当前是否跑在系统悬浮窗模式
+WinlatorHUD.setHudMovable(true); // 允许拖拽移动；默认关（防误触），关着时四形态触摸穿透给下层
+```
+
+没有权限时 `initOverlay` 返回 false，不会悄悄退回 Activity 内嵌。
+
 ## 监控指标
 
 | 分类 | 指标 |
 |------|------|
-| 帧统计 | FPS / Frametime / 平均 FPS / 1% Low / 0.1% Low / Frametime 图表 |
+| 帧统计 | FPS / Frametime / 平均 FPS / 1% Low / 0.1% Low / 帧时间直方图 / 60s 帧率折线 |
 | GPU | 使用率 / 温度 / 频率 / 显存 |
-| CPU | 使用率 / 温度 / 频率 / 每核心详情 |
-| 系统 | 内存 / Swap / 电池 / 电池剩余时间 / 网络 |
+| CPU | 使用率（整机优先，读不到退回进程口径并标「进程」）/ 温度 / 频率 / 每核心详情 |
+| 系统 | 内存 / Swap / 电池 / 功耗 / 电池剩余时间 / 网络 |
 | 容器 | 渲染引擎 / 分辨率（含刷新率）/ Wine 版本 / 运行时长 / 温控状态 |
 
 ## 密度模式
@@ -92,8 +107,9 @@ WinlatorHUD.setSkin(WinlatorHUD.SKIN_NEON);
 
 ## 形态与外观（v4.0）
 
-- 四种形态各有专属渲染器：掌机仪表（FORM_HANDHELD，弧形负载表+中央FPS）、侧栏抽屉（FORM_DRAWER，分组行+负载条）、模块画布（FORM_CANVAS，悬浮卡片可逐卡拖动）、边缘遥测带（FORM_RIBBON，贴顶细带+趋势线，点按展开副带），按形态裁剪值集，拥挤时优先保形态特色
+- 四种形态各有专属渲染器：掌机仪表（FORM_HANDHELD，弧形负载表+中央FPS+60s 帧率折线）、侧栏抽屉（FORM_DRAWER，分组行+负载条）、模块画布（FORM_CANVAS，悬浮卡片可逐卡拖动）、边缘遥测带（FORM_RIBBON，贴顶细带+趋势线，点按展开副带），按形态裁剪值集，拥挤时优先保形态特色
 - 逐值开关 setMetricVisible()，关闭后同组自动重排
+- 读数变长时面板先撑开，变短后要连续 6s 才收，避免数值位数变化让面板抽动
 - 外观：整体缩放 0.6-1.4、背景透明度、三套皮肤（Classic / Neon / Mono）、描边三档、低透明度文字光晕（背景低于 30%/10% 两档自动加强，可关）
 - 配置随 prefs 持久化
 
@@ -101,8 +117,19 @@ WinlatorHUD.setSkin(WinlatorHUD.SKIN_NEON);
 
 - GPU 负载在无 sysfs 权限的设备上显示 -；未引入 native 层（Mali 计数器、kgsl）兜底，保持单文件纯 Java
 - 磁盘 I/O 依赖目标进程：默认自动发现游戏 .exe 进程；SELinux 挡住 /proc 读时显示 -
-- CPU 使用率为进程口径、按 0-100 显示，多线程打满多核时会被截到 100
+- CPU 使用率整机口径依赖 /proc/stat，SELinux 拦掉时退回进程口径并在标签上标「进程」；进程口径按 0-100 显示，多线程打满多核时会被截到 100
+- 功耗依赖 BatteryManager CURRENT_NOW（µA）或 power_now sysfs，都读不到时该行隐藏；传感器间歇返回 0 时保持上次读数最多 6s
+- 帧率折线是 500ms 采样一点、120 点滚动窗口（60s），不是逐帧曲线
 - v4.0 的 init() 返回值由 void 改为 boolean，源码集成方需重新编译
+
+## 测试台（demo/）
+
+`demo/` 是可独立安装的测试台 APK：假游戏场景当底图，按钮切「启动 HUD / 系统悬浮窗 / 释放 / 移动锁定」、四种形态、皮肤 / 缩放 / 透明度、逐值开关、中英切换、帧率模拟和诊断导出，用来对照真机观感。
+
+```bash
+./gradlew :demo:assembleDebug
+adb install -r demo/build/outputs/apk/debug/demo-debug.apk
+```
 
 ## 构建与发布
 
@@ -125,7 +152,7 @@ git push origin v<version>
 ## 版本迭代
 
 > 版本号以 Releases 页面标记的 tag 为准。当前开发线为 v4.x（收官版本），
-> 主要是修口径（帧率单源 / CPU 进程口径 / 磁盘 I/O 按目标进程）、布局引擎重排和外观配置。
+> 主要是修口径（帧率单源 / CPU 整机与进程口径分标 / 磁盘 I/O 按目标进程）、布局引擎重排和外观配置；v4.1 起字体换成系统等宽加数值粗体，读数带平滑，面板尺寸带粘滞。
 
 ## 许可证
 
