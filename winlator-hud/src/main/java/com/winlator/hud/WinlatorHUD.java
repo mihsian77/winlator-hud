@@ -1684,7 +1684,16 @@ private final int[] cardSlot = new int[8];   // 触摸代码仍引用；新详�
 
         private int colByFps(float fps) { return fps >= 55f ? K_GOOD : (fps >= 30f ? K_WARN : K_BAD); }
         private int colByLoad(float load) { return load >= 90f ? K_BAD : (load >= 75f ? K_WARN : ink()); }
-        private int colByTemp(float temp) { return temp >= 80f ? K_BAD : (temp >= 60f ? K_WARN : ink()); }
+        // v4.7: 门限跟 thermal trip_point 走（读不到时退回 80/60），黄 = 红 - 15
+        private int colByTemp(float temp) {
+            int red = SystemMetrics.MetricSources.cpuRedC;
+            return temp >= red ? K_BAD : (temp >= red - 15 ? K_WARN : ink());
+        }
+
+        private int colByTempGpu(float temp) {
+            int red = SystemMetrics.MetricSources.gpuRedC;
+            return temp >= red ? K_BAD : (temp >= red - 15 ? K_WARN : ink());
+        }
         private int barByLoad(float pct) { return pct >= 90f ? K_BAD : (pct >= 75f ? K_WARN : accent()); }
 
         // ==================== v4.2 逐帧插值 ====================
@@ -2196,8 +2205,9 @@ private final int[] cardSlot = new int[8];   // 触摸代码仍引用；新详�
 
         private int statusColor(SystemMetrics m, FrameTracker t) {
             float fps = (float) displayFps(t);
-            if (fps < 30f || m.gpuTemp >= 80 || m.thermalStatus >= 3) return K_BAD;
-            if (fps < 50f || m.gpuTemp >= 60 || m.thermalStatus > 0) return K_WARN;
+            int gRed = SystemMetrics.MetricSources.gpuRedC;
+            if (fps < 30f || m.gpuTemp >= gRed || m.thermalStatus >= 3) return K_BAD;
+            if (fps < 50f || m.gpuTemp >= gRed - 15 || m.thermalStatus > 0) return K_WARN;
             return accent();
         }
 
@@ -2270,7 +2280,7 @@ private final int[] cardSlot = new int[8];   // 触摸代码仍引用；新详�
                 } else {
                     float v = av(SM_GPU_T, m.gpuTemp);
                     gv.append(fmtTemp(v));
-                    gcol = colByTemp(v);
+                    gcol = colByTempGpu(v);
                 }
                 if (hasGpuL && hasGpuT) gv.append(' ').append(fmtTemp(av(SM_GPU_T, m.gpuTemp)));
                 cornerRow(canvas, rx0, rxr, ry, "GPU", gv.toString(), gcol);
@@ -2462,7 +2472,7 @@ private final int[] cardSlot = new int[8];   // 触摸代码仍引用；新详�
                 }
                 if (has(SHOW_GPU_TEMP) && m.gpuTemp >= 0) {
                     float v = av(SM_GPU_T, m.gpuTemp);
-                    if (d) railRow(c, x0, xr, y, "温度", fmtTemp(v), colByTemp(v));
+                    if (d) railRow(c, x0, xr, y, "温度", fmtTemp(v), colByTempGpu(v));
                     y += 15 * dp * pf;
                 }
                 if (has(SHOW_GPU_CLOCK) && m.gpuClock >= 0) {
@@ -2652,9 +2662,10 @@ private final int[] cardSlot = new int[8];   // 触摸代码仍引用；新详�
                     boolean anyGpu = loadOn || tempOn || clkOn || vramOn;
                     boolean gpuFlagOn = has(SHOW_GPU_LOAD) || has(SHOW_GPU_TEMP) || has(SHOW_GPU_CLOCK) || has(SHOW_VRAM);
                     if (anyGpu) {
-                        int st = (m.gpuTemp >= 80 || m.gpuLoad >= 90) ? 2 : ((m.gpuTemp >= 60 || m.gpuLoad >= 75) ? 1 : 0);
+                        int gRed = SystemMetrics.MetricSources.gpuRedC;
+                        int st = (m.gpuTemp >= gRed || m.gpuLoad >= 90) ? 2 : ((m.gpuTemp >= gRed - 15 || m.gpuLoad >= 75) ? 1 : 0);
                         // 常态不占胶囊位：全绿的「正常」是视觉噪音，只有真的偏高才出现
-                        if (st > 0) pill(canvas, ir, y + 7 * dp, st == 2 ? (m.gpuTemp >= 80 ? "过热" : "满载") : "偏高",
+                        if (st > 0) pill(canvas, ir, y + 7 * dp, st == 2 ? (m.gpuTemp >= SystemMetrics.MetricSources.gpuRedC ? "过热" : "满载") : "偏高",
                                 st == 2 ? K_BAD : K_WARN);
                         int mainKind; // 0=load 1=temp 2=clock 3=vram
                         String mainS; String unit; int mainC = ink();
@@ -2663,7 +2674,7 @@ private final int[] cardSlot = new int[8];   // 触摸代码仍引用；新详�
                             mainS = String.valueOf(Math.round(v)); unit = "%"; mainC = colByLoad(v);
                         } else if (tempOn) {
                             mainKind = 1; float v = av(SM_GPU_T, m.gpuTemp);
-                            mainS = fmt0(v); unit = "\u00B0C"; mainC = colByTemp(v);
+                            mainS = fmt0(v); unit = "\u00B0C"; mainC = colByTempGpu(v);
                         } else if (clkOn) {
                             mainKind = 2; mainS = String.valueOf(m.gpuClock); unit = "MHz";
                         } else {
@@ -2674,7 +2685,7 @@ private final int[] cardSlot = new int[8];   // 触摸代码仍引用；新详�
                         float ry = sub1Y;
                         if (tempOn && mainKind != 1 && row < 2) {
                             float v = av(SM_GPU_T, m.gpuTemp);
-                            subRow(canvas, ix, ir, ry, "温度", fmtTemp(v), colByTemp(v));
+                            subRow(canvas, ix, ir, ry, "温度", fmtTemp(v), colByTempGpu(v));
                             ry += 16 * dp; row++;
                         }
                         if (loadOn && mainKind != 0 && row < 2) {
@@ -3077,7 +3088,7 @@ private final int[] cardSlot = new int[8];   // 触摸代码仍引用；新详�
             if (has(SHOW_GPU_TEMP) && m.gpuTemp >= 0) {
                 float v = av(SM_GPU_T, m.gpuTemp);
                 x = ribGap(c, x, base, any);
-                x = ribKV(c, x, base, "GPU", fmtTemp(v), colByTemp(v));
+                x = ribKV(c, x, base, "GPU", fmtTemp(v), colByTempGpu(v));
                 any = true;
             }
             if (!anyData && !any) {
@@ -4149,20 +4160,22 @@ private final int[] cardSlot = new int[8];   // 触摸代码仍引用；新详�
             static int readCpuTemp() {
                 // 同族多点取最热：cpuss-0..3 是同一颗 CPU 的多个探测点，只取排在最前的一个
                 // 等于随机挑一个偏凉的点，实测同组能差 5~7°C。
-                int fam = familyMaxTemp("cpuss");
+                int fam = familyMaxTemp("cpuss", false);
                 if (fam > 0) { cpuZone = null; return fam; }
                 int c = readOneTemp(cpuZone);
                 if (c > 0) return c;
                 for (String p : cpuTempPaths()) {
                     c = readOneTemp(p);
-                    if (c > 0) { cpuZone = p; return c; }
+                    if (c > 0) { cpuZone = p; applyTripThresholds(p, false); return c; }
                 }
+                int hw = hwmonTemp(false);
+                if (hw > 0) return hw;
                 return -1;
             }
 
             static int readGpuTemp() {
                 // 驱动直读节点单点即代表值，优先
-                int fam = familyMaxTemp("gpuss");
+                int fam = familyMaxTemp("gpuss", true);
                 if (fam > 0) { gpuZone = null; return fam; }
                 for (String p : new String[] {
                         "/sys/class/kgsl/kgsl-3d0/temp",
@@ -4175,20 +4188,70 @@ private final int[] cardSlot = new int[8];   // 触摸代码仍引用；新详�
                 if (c > 0) return c;
                 for (String p : gpuTempPaths()) {
                     c = readOneTemp(p);
-                    if (c > 0) { gpuZone = p; return c; }
+                    if (c > 0) { gpuZone = p; applyTripThresholds(p, true); return c; }
                 }
+                int hw = hwmonTemp(true);
+                if (hw > 0) return hw;
                 return -1;
             }
 
             /** 同一族温区（gpuss-* / cpuss-*）取最高值，代表该部件最热点 */
-            private static int familyMaxTemp(String family) {
+            private static int familyMaxTemp(String family, boolean gpu) {
                 int max = -1;
+                String best = null;
                 for (String[] z : zones()) {
                     if (!z[0].startsWith(family)) continue;
                     int c = readOneTemp(z[1]);
-                    if (c > max) max = c;
+                    if (c > max) { max = c; best = z[1]; }
                 }
+                if (best != null) applyTripThresholds(best, gpu);
                 return max;
+            }
+
+            // v4.7: 温度红/黄门限不再写死 80/60。生态（DroidDeck HudMetrics）是从 thermal zone 的
+            // trip_point_*_temp 读厂商自己配的降频/保护门限——不同机型能差 10°C 以上，写死会把
+            // 「已经降频了」显示成正常色。只采信 70~115°C 的合理值，读不到保持默认。
+            static volatile int cpuRedC = 80, gpuRedC = 80;
+
+            private static void applyTripThresholds(String zoneTempPath, boolean gpu) {
+                try {
+                    File dir = new File(zoneTempPath).getParentFile();
+                    if (dir == null) return;
+                    int max = -1;
+                    for (int i = 0; i < 12; i++) {
+                        int t = scaleTempC((int) readLong(new File(dir, "trip_point_" + i + "_temp").getAbsolutePath()));
+                        if (t > max) max = t;
+                    }
+                    if (max < 70 || max > 115) return;
+                    if (gpu) gpuRedC = max; else cpuRedC = max;
+                } catch (Exception ignored) { }
+            }
+
+            /** v4.7: thermal_zone 全不可读时的兜底——hwmon 的 temp*_input（生态 CronyX 同款路径） */
+            private static int hwmonTemp(boolean gpu) {
+                try {
+                    File[] ds = new File("/sys/class/hwmon").listFiles();
+                    if (ds == null) return -1;
+                    int max = -1;
+                    for (File d : ds) {
+                        String name = readFirstLine(d.getAbsolutePath() + "/name");
+                        if (name == null) continue;
+                        name = name.toLowerCase(Locale.US);
+                        boolean isGpu = name.contains("gpu") || name.contains("kgsl")
+                                || name.contains("adreno") || name.contains("mali");
+                        boolean isCpu = name.contains("cpu") || name.contains("soc") || name.contains("tsens");
+                        if (gpu ? !isGpu : !isCpu) continue;
+                        File[] fs = d.listFiles();
+                        if (fs == null) continue;
+                        for (File f : fs) {
+                            String n = f.getName();
+                            if (!n.startsWith("temp") || !n.endsWith("_input")) continue;
+                            int c = scaleTempC((int) readLong(f.getAbsolutePath()));
+                            if (c > max) max = c;
+                        }
+                    }
+                    return max;
+                } catch (Exception e) { return -1; }
             }
 
             private static int readOneTemp(String p) {
