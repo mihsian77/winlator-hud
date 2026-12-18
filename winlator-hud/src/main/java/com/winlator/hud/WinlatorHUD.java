@@ -2555,7 +2555,7 @@ private final int[] cardSlot = new int[8];   // 触摸代码仍引用；新详�
             String envA = runSb.toString();
             String envB = ers;
             // 刷新率是手机屏幕的，不是容器渲染分辨率，加「屏」字区分两个来源
-            if (!ehz.isEmpty()) envB = envB.isEmpty() ? ("屏 " + ehz) : envB + " \u00B7 屏 " + ehz;
+            if (!ehz.isEmpty()) envB = envB.isEmpty() ? ("屏幕 " + ehz) : envB + " \u00B7 屏幕 " + ehz;
             if (!envA.isEmpty() || !envB.isEmpty()) {
                 if (!first) {
                     y += 4 * dp * pf;
