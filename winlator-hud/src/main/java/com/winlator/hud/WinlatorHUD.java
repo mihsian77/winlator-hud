@@ -1233,7 +1233,7 @@ public final class WinlatorHUD {
                 if (m.batTemp >= 0) t.append(' ').append(fmt1(m.batTemp)).append("°C");
                 appVal(v, t.toString());
             }
-            if (has(SHOW_BAT_POWER) && m.batPower >= 0) appVal(v, fmt1(m.batPower) + "W");
+            if (has(SHOW_BAT_POWER) && m.batPower >= 0) appVal(v, fmtPower(m.batPower));
             if (has(SHOW_BAT_TIME) && m.batTimeMin >= 0) appVal(v, fmtTime((int) m.batTimeMin));
             return v.toString();
         }
@@ -1252,7 +1252,7 @@ public final class WinlatorHUD {
                 if (m.sysCpuLoad >= 0) a.add(new Atom(0, G_CPU, L("CPU"), m.sysCpuLoad + "%", C_CPU, textSize, SHOW_CPU_LOAD));
                 else if (m.cpuLoad >= 0) a.add(new Atom(0, G_CPU, L("PROC"), m.cpuLoad + "%", C_CPU, textSize, SHOW_CPU_LOAD));
                 a.add(new Atom(0, G_MEM, L("RAM"), m.ramPercent + "%", C_RAM, textSize, SHOW_RAM));
-                if (m.batPower >= 0) a.add(new Atom(0, G_POWER, L("功耗"), fmt1(m.batPower) + "W", C_BAT, textSize, SHOW_BAT_POWER));
+                if (m.batPower >= 0) a.add(new Atom(0, G_POWER, L("功耗"), fmtPower(m.batPower), C_BAT, textSize, SHOW_BAT_POWER));
                 if (m.cpuTemp >= 0) a.add(new Atom(0, G_CPU, L("处理器"), fmt1(m.cpuTemp) + "°C", C_CPU, textSize, SHOW_CPU_TEMP));
                 if (m.batTemp >= 0) a.add(new Atom(0, G_POWER, L("电池"), fmt1(m.batTemp) + "°C", C_BAT, textSize, SHOW_BATTERY));
             } else if (density == DENSITY_NORMAL) {
@@ -1814,7 +1814,7 @@ public final class WinlatorHUD {
             hL = gaugeBlock(canvas, x0, bandY, colW, "内存", new String[] { "RAM", "占用", "可用", "Swap" }, v,
                     new int[] { SHOW_RAM, SHOW_RAM, SHOW_RAM, SHOW_SWAP }, C_RAM);
             v = new String[] { m.batPercent + "%", m.batTemp >= 0 ? fmt1(m.batTemp) + "°C" : "-",
-                               m.batPower >= 0 ? fmt1(m.batPower) + "W" : "-", m.batTimeMin >= 0 ? fmtTime((int) m.batTimeMin) : "-" };
+                               m.batPower >= 0 ? fmtPower(m.batPower) : "-", m.batTimeMin >= 0 ? fmtTime((int) m.batTimeMin) : "-" };
             hR = gaugeBlock(canvas, x1, bandY, colW, "电源", new String[] { "电量", "电池温", "功耗", "剩余" }, v,
                     new int[] { SHOW_BATTERY, SHOW_BATTERY, SHOW_BAT_POWER, SHOW_BAT_TIME }, C_BAT);
             bandY += Math.max(hL, hR) + blockGap;
@@ -1928,7 +1928,7 @@ public final class WinlatorHUD {
                         m.batPercent + "%" + (m.batTemp >= 0 ? " · " + fmt1(m.batTemp) + "°C" : ""), C_BAT, rowH);
                 }
                 v = new StringBuilder(16);
-                if (has(SHOW_BAT_POWER) && m.batPower >= 0) appVal(v, fmt1(m.batPower) + "W");
+                if (has(SHOW_BAT_POWER) && m.batPower >= 0) appVal(v, fmtPower(m.batPower));
                 if (has(SHOW_BAT_TIME) && m.batTimeMin >= 0) appVal(v, fmtTime((int) m.batTimeMin));
                 if (v.length() > 0) y = drawerRow(canvas, x, y, w, "功耗 / 剩余时间", v.toString(), C_BAT, rowH);
             }
@@ -2196,7 +2196,7 @@ public final class WinlatorHUD {
                             }
                         }
                         if (has(SHOW_BAT_POWER) && m.batPower >= 0) {
-                            String pw = fmt1(m.batPower) + "W";
+                            String pw = fmtPower(m.batPower);
                             ry += 15 * dp;
                             formLabel(canvas, "\u529f\u8017", tx, ry, smallTextSize);
                             formText(canvas, pw, tx + cw - 16 * dp - textW(pw, smallTextSize), ry, smallTextSize, C_BAT);
@@ -2285,7 +2285,7 @@ public final class WinlatorHUD {
             if (has(SHOW_CPU_LOAD) && m.sysCpuLoad >= 0) { x = ribbonItem(canvas, x, base, "CPU", m.sysCpuLoad + "%", C_CPU, textSize); drew = true; }
             else if (has(SHOW_CPU_LOAD) && m.cpuLoad >= 0) { x = ribbonItem(canvas, x, base, "进程", m.cpuLoad + "%", C_CPU, textSize); drew = true; }
             if (has(SHOW_RAM)) { x = ribbonItem(canvas, x, base, "RAM", fmt1(m.ramGib) + "G", C_RAM, textSize); drew = true; }
-            if (has(SHOW_BAT_POWER) && m.batPower >= 0) { x = ribbonItem(canvas, x, base, "功耗", fmt1(m.batPower) + "W", C_BAT, textSize); drew = true; }
+            if (has(SHOW_BAT_POWER) && m.batPower >= 0) { x = ribbonItem(canvas, x, base, "功耗", fmtPower(m.batPower), C_BAT, textSize); drew = true; }
             if (has(SHOW_FRAMETIME)) { x = ribbonItem(canvas, x, base, "帧时间", fmt1(t.frameTime) + "ms", C_FPS_GOOD, textSize); drew = true; }
             // 微型趋势（帧时间直方图缩影）
             if (has(SHOW_FRAMETIME)) {
@@ -2463,7 +2463,7 @@ public final class WinlatorHUD {
                 y = drawVRow(canvas, y, L("BAT"),
                         m.batPercent + "% " +
                         (m.batTemp >= 0 ? fmt1(m.batTemp) + "°C" : "-") + " " +
-                        (m.batPower >= 0 ? fmt1(m.batPower) + "W" : "-") +
+                        (m.batPower >= 0 ? fmtPower(m.batPower) : "-") +
                         (has(SHOW_BAT_TIME) && m.batTimeMin >= 0 ? " " + fmtTime((int)m.batTimeMin) : ""), C_BAT);
                 if (has(SHOW_NETWORK) && m.netValid) {
                     y = drawVRow(canvas, y, L("NET"), fmt1(m.netDownKB) + "↓ " + fmt1(m.netUpKB) + "↑", C_DIM, smallTextSize);
@@ -2536,7 +2536,7 @@ public final class WinlatorHUD {
                 y = drawVRow(canvas, y, L("BAT"),
                         m.batPercent + "% " +
                         (m.batTemp >= 0 ? fmt1(m.batTemp) + "°C" : "-") + " " +
-                        (m.batPower >= 0 ? fmt1(m.batPower) + "W" : "-") +
+                        (m.batPower >= 0 ? fmtPower(m.batPower) : "-") +
                         (m.batTimeMin >= 0 ? " " + fmtTime((int)m.batTimeMin) : ""), C_BAT);
                 if (m.netValid) y = drawVRow(canvas, y, L("NET"), fmt1(m.netDownKB) + "↓ " + fmt1(m.netUpKB) + "↑", C_DIM, smallTextSize);
                 // v3.6: 热节流状态（>0 时红色显示）
@@ -2795,6 +2795,13 @@ public final class WinlatorHUD {
     private static String fmt1(double v) {
         if (v < 0) return "-";
         return String.format(Locale.US, "%.1f", v);
+    }
+
+    /** v4.1: 功耗格式化——0.1W 以下留两位小数，满电涓流 0.03W 不会被四舍五入成 0.0W */
+    private static String fmtPower(float w) {
+        if (w < 0) return "-";
+        if (w < 0.1f) return String.format(Locale.US, "%.2fW", w);
+        return fmt1(w) + "W";
     }
 
     private static String fmtTime(int min) {
@@ -3124,6 +3131,7 @@ public final class WinlatorHUD {
         private final float[] batPowerRing = new float[5];
         private final float[] batPowerSort = new float[5];
         private int batPowerRingIdx = 0, batPowerRingCount = 0;
+        private long batPowerMissingAt = 0;
         private boolean prevCharging = false;
 
         // v3.8: 数据源自检状态（0=正常, 1=部分可用, 2=不可用）
@@ -3157,7 +3165,7 @@ public final class WinlatorHUD {
             selfCheckStatus[i] = batPercent > 0 ? 0 : 2;
             selfCheckValue[i] = batPercent + "%"; i++;
             selfCheckStatus[i] = batPower >= 0 ? 0 : 1;
-            selfCheckValue[i] = batPower >= 0 ? fmt1(batPower) + "W" : "N/A"; i++;
+            selfCheckValue[i] = batPower >= 0 ? fmtPower(batPower) : "N/A"; i++;
             selfCheckStatus[i] = 0;
             selfCheckValue[i] = THERMAL_LABELS[thermalStatus]; i++;
             selfCheckStatus[i] = diskReadKBs >= 0 ? 0 : 1;
@@ -3918,7 +3926,7 @@ public final class WinlatorHUD {
                 long raw = readLong(p);
                 if (raw > 0) {
                     float w = raw / 1_000_000f;
-                    if (w >= 0.1f && w <= 30f) return w;
+                    if (w >= 0.005f && w <= 30f) return w;
                 }
             }
             long currentRaw = 0;
@@ -3930,14 +3938,12 @@ public final class WinlatorHUD {
             if (currentRaw == 0 || currentRaw == Long.MIN_VALUE) currentRaw = readLong("/sys/class/power_supply/bms/current_now");
             if (currentRaw == 0 || currentRaw == Long.MIN_VALUE) return -1f;
             if (voltageMilliV <= 0) return -1f;
-            float ampsUa = Math.abs(currentRaw) / 1_000_000f;   // 按 µA 解
-            float ampsMa = Math.abs(currentRaw) / 1000f;        // 按 mA 解
-            float volts = voltageMilliV / 1000f;
-            float wUa = ampsUa * volts;
-            if (wUa >= 0.1f && wUa <= 30f) return wUa;
-            float wMa = ampsMa * volts;
-            if (wMa >= 0.1f && wMa <= 30f) return wMa;
-            return -1f;
+            // v4.1: 统一按 µA 解（Android API 契约；本机实测 CURRENT_NOW 为 -87000..+9000 µA）。
+            // 旧版把同一个读数按 µA 和 mA 各算一遍、落进 0.1-30W 就收：满电涓流 6000µA 按 µA 只有 0.027W
+            // 掉到阈值下，又被 mA 分支解成 6A×4.45V=26.7W，读数就在 0.2W 和 26.7W 之间来回跳。
+            float watts = Math.abs(currentRaw) / 1_000_000f * (voltageMilliV / 1000f);
+            if (watts < 0.005f || watts > 30f) return -1f;
+            return watts;
         }
 
         /** 电池容量（Wh）：charge_full（µAh）或 energy_full（µWh），都没有就返回 -1 */
@@ -4007,14 +4013,30 @@ public final class WinlatorHUD {
                 emaBatPower = -1;
                 batPowerRingIdx = 0;
                 batPowerRingCount = 0;
+                batPowerMissingAt = 0;
             }
             if (raw < 0) {
-                batPower = -1;
-                emaBatPower = -1;
-                batPowerRingIdx = 0;
-                batPowerRingCount = 0;
+                // 本机 CURRENT_NOW 会周期性返回 0（实测 15s 内 7 次）：单次没读到就清空读数会让「功耗」行不停闪。
+                // 保持上一次的值，连续 6s 都读不到才判不可用。
+                long now = SystemClock.uptimeMillis();
+                if (batPower >= 0) {
+                    if (batPowerMissingAt == 0) batPowerMissingAt = now;
+                    else if (now - batPowerMissingAt > 6000) {
+                        batPower = -1;
+                        emaBatPower = -1;
+                        batPowerRingIdx = 0;
+                        batPowerRingCount = 0;
+                        batPowerMissingAt = 0;
+                    }
+                } else {
+                    batPowerMissingAt = 0;
+                    emaBatPower = -1;
+                    batPowerRingIdx = 0;
+                    batPowerRingCount = 0;
+                }
                 return;
             }
+            batPowerMissingAt = 0;
             batPowerRing[batPowerRingIdx] = raw;
             batPowerRingIdx = (batPowerRingIdx + 1) % batPowerRing.length;
             if (batPowerRingCount < batPowerRing.length) batPowerRingCount++;
@@ -4195,7 +4217,7 @@ public final class WinlatorHUD {
             r.append("--- 电池 ---").append(nl);
             r.append("电量: ").append(batPercent).append("%").append(nl);
             r.append("温度: ").append(batTemp >= 0 ? batTemp + "°C" : "读取失败").append(nl);
-            r.append("功率: ").append(batPower >= 0 ? fmt1(batPower) + " W" : "读取失败").append(nl);
+            r.append("功率: ").append(batPower >= 0 ? fmtPower(batPower) + " " : "读取失败").append(nl);
             r.append("剩余时间: ").append(batTimeMin >= 0 ? fmtTime((int)batTimeMin) : "估算中或充电中").append(nl);
             r.append(nl);
 
