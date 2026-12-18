@@ -3853,6 +3853,8 @@ private final int[] cardSlot = new int[8];   // 触摸代码仍引用；新详�
         int sysCpuLoad = -1;
         int[] coreLoad = new int[coreCount];
         boolean coreLoadValid = false;
+        private final int[] coreHist = new int[5];   // v4.7: 跨采样周期的整机负载环形缓冲（取中位）
+        private int coreHistN = 0, coreHistPos = 0;
         float procMemMb = -1;
         boolean charging = false;
         private long prevSysTotal = -1, prevSysIdle = -1;
@@ -4540,11 +4542,17 @@ private final int[] cardSlot = new int[8];   // 触摸代码仍引用；新详�
 
         private void readCpu() {
             readCpuLoad();
-            readSystemCpu();
+            // v4.7 fix: 原来写成 if (!coreLoadValid) readCoreCtl()，core_ctl 第一次读成功把
+            // coreLoadValid 置 true 之后就再也不会刷新——整机 CPU 会永远停在启动那一拍的读数
+            // （真机 logcat 里 10 秒只有一条 one=56，之后 sys 一直 56，用户看到的就是"数据不动/不准"）。
+            // 现在按"这拍 /proc/stat 到底读没读到"决定要不要走 core_ctl。
+            if (!readSystemCpu()) readCoreCtl();
             // v4.1: 负载 / 频率做 EMA，2Hz 采样下不再两三个百分点地来回跳
             if (cpuLoad >= 0) { emaCpuLoad = emaCpuLoad < 0 ? cpuLoad : emaCpuLoad + (cpuLoad - emaCpuLoad) * 0.5f; cpuLoad = Math.round(emaCpuLoad); }
             else emaCpuLoad = -1;
-            if (sysCpuLoad >= 0) { emaSysCpu = emaSysCpu < 0 ? sysCpuLoad : emaSysCpu + (sysCpuLoad - emaSysCpu) * 0.5f; sysCpuLoad = Math.round(emaSysCpu); }
+            // v4.7: 系数 0.5 → 0.3。core_ctl 单拍噪声大（见 readCoreCtl 注释），已经做了三拍中位，
+            // 这里再收一点，避免残留尖峰一路顶到显示值上。
+            if (sysCpuLoad >= 0) { emaSysCpu = emaSysCpu < 0 ? sysCpuLoad : emaSysCpu + (sysCpuLoad - emaSysCpu) * 0.3f; sysCpuLoad = Math.round(emaSysCpu); }
             else emaSysCpu = -1;
             readProcMem();
             readCpuClocks();
@@ -4555,7 +4563,8 @@ private final int[] cardSlot = new int[8];   // 触摸代码仍引用；新详�
         }
 
         /** 整机 CPU 负载 + 每核负载：/proc/stat 差分；进程口径读不到时也能给出可用值 */
-        private void readSystemCpu() {
+        private boolean readSystemCpu() {
+            boolean ok = false;
             BufferedReader r = null;
             try {
                 r = new BufferedReader(new FileReader("/proc/stat"));
@@ -4573,6 +4582,7 @@ private final int[] cardSlot = new int[8];   // 触摸代码仍引用；新详�
                         }
                     } catch (NumberFormatException e) { continue; }
                     if (p[0].equals("cpu")) {
+                        ok = true;
                         coreLoadValid = true;
                         if (prevSysTotal >= 0 && total > prevSysTotal) {
                             long dt = total - prevSysTotal, di = idle - prevSysIdle;
@@ -4597,42 +4607,105 @@ private final int[] cardSlot = new int[8];   // 触摸代码仍引用；新详�
             } finally {
                 if (r != null) try { r.close(); } catch (Exception ignored) { }
             }
-            if (!coreLoadValid) readCoreCtl();
+            return ok;
         }
 
         // v4.4: Android 10+ 起 /proc/stat 对普通应用关闭（实测 iQOO Neo9 报 Permission denied），
         // 改读高通 core_ctl 的 global_state——逐核 Busy% 由内核自己统计，不是我们换算出来的。
         // paused / offline 的核不参与平均：这台机器常态有 3~4 个核被下线，算进去会把整机负载
         // 静默拉低一半（实测全 8 核均值 18.5%，只算在线核 37%）。
+        // v4.7: core_ctl 的 Busy% 是内核按 tick 窗口算的瞬时值。真机连拍实测同一个核在
+        // 10% 和 100% 之间跳（5 次采样逐核 Busy%：13/30/84/28/40 → 53/63/72/0/56 → 25/17/50/41/64/58），
+        // 单拍当整机负载用会被一个尖峰拉起十几到几十个点：HUD 曾显示 77%，同时刻 5 拍在线核均值
+        // 只有 32.5 / 40.7 / 42.5 / 39.7 / 38.5。所以这里连采 3 拍、逐核取中位再平均，
+        // 压掉单拍尖峰；仍然只统计在线且未被 pause 的核。
         private void readCoreCtl() {
-            String text = readAllText("/sys/devices/system/cpu/cpu0/core_ctl/global_state");
-            if (text == null) return;
-            String[] blocks = text.split("(?=CPU\\d+)");
+            final int N = 3;
+            int[][] hist = new int[N][coreCount];
+            for (int i = 0; i < N; i++) java.util.Arrays.fill(hist[i], -1);
+            int ok = 0;
+            for (int s = 0; s < N; s++) {
+                if (parseCoreCtlOnce(hist[s])) ok++;
+            }
+            if (ok == 0) return;
             int sum = 0, counted = 0;
             boolean any = false;
+            for (int i = 0; i < coreCount; i++) {
+                int best = median3(hist[0][i], hist[1][i], hist[2][i]);
+                if (best < 0) continue;
+                // hist 里存的是「在线核的 Busy%」，被 pause/offline 的核写 -2
+                if (best == -2) { coreLoad[i] = 0; continue; }
+                coreLoad[i] = best;
+                sum += best;
+                counted++;
+                any = true;
+            }
+            // v4.7: 内核是边写边让我们读的，读到的可能是一次撕裂快照（少了几个核）。
+            // 缺核时 sum/counted 会由剩下一两个大核决定，读数直接冲到 60~80。
+            // 要求至少覆盖三分之一在线核才采信这一拍，否则整拍丢弃、沿用上一次的值。
+            int need = Math.max(2, coreCount / 3);
+            if (!any || counted < need) return;
+            coreLoadValid = true;
+            if (counted > 0) {
+                // v4.7: core_ctl 的波动是「秒级」的，毫秒级连采三拍压不住。真机手动 6 拍 × 0.5s 采样的
+                // 在线核均值是 31.2 / 51.7 / 28.2 / 46.5 / 35.7 / 53.3（中位 41），而 HUD 三连采后仍报 59%。
+                // 所以再加一层跨采样周期的 5 拍环形中位，让显示值与「按 3 秒窗口人工读数」对齐。
+                int one = Math.max(0, Math.min(100, sum / counted));
+                coreHist[coreHistPos] = one;
+                coreHistPos = (coreHistPos + 1) % coreHist.length;
+                if (coreHistN < coreHist.length) coreHistN++;
+                int[] cp = new int[coreHistN];
+                System.arraycopy(coreHist, 0, cp, 0, coreHistN);
+                java.util.Arrays.sort(cp);
+                sysCpuLoad = cp[coreHistN / 2];
+            }
+        }
+
+        /** 三值中位，忽略 -1（该拍没读到这个核） */
+        private static int median3(int a, int b, int c) {
+            int n = 0;
+            int[] v = new int[3];
+            if (a != -1) v[n++] = a;
+            if (b != -1) v[n++] = b;
+            if (c != -1) v[n++] = c;
+            if (n == 0) return -1;
+            // 只有一拍读到这个核时不采信：那多半是撕裂快照里剩下的核，值不可信
+            if (n == 1) return -1;
+            if (n == 2) return Math.min(v[0], v[1]);   // 只有两拍：取小，不往高报
+            int x = v[0], y = v[1], z = v[2];
+            return Math.max(Math.min(x, y), Math.min(Math.max(x, y), z));
+        }
+
+        /**
+         * 读一拍 core_ctl，把逐核写入 out：在线核为 Busy%，被 pause/offline 的核写 -2，
+         * 这一拍没出现的核留 -1。
+         */
+        private boolean parseCoreCtlOnce(int[] out) {
+            String text = readAllText("/sys/devices/system/cpu/cpu0/core_ctl/global_state");
+            if (text == null) return false;
+            String[] blocks = text.split("(?=CPU\\d+)");
             java.util.regex.Pattern pIdx = java.util.regex.Pattern.compile("^CPU(\\d+)");
             java.util.regex.Pattern pBusy = java.util.regex.Pattern.compile("Busy%:\\s*(\\d+)");
             java.util.regex.Pattern pOff = java.util.regex.Pattern.compile("Online:\\s*0");
             java.util.regex.Pattern pPause = java.util.regex.Pattern.compile("Paused:\\s*1");
+            boolean any = false;
             for (String b : blocks) {
                 if (!b.startsWith("CPU")) continue;
                 java.util.regex.Matcher mi = pIdx.matcher(b);
                 if (!mi.find()) continue;
                 int idx;
                 try { idx = Integer.parseInt(mi.group(1)); } catch (Exception e) { continue; }
+                if (idx < 0 || idx >= out.length) continue;
+                boolean idleCore = pOff.matcher(b).find() || pPause.matcher(b).find();
+                if (idleCore) { out[idx] = -2; any = true; continue; }
                 java.util.regex.Matcher mb = pBusy.matcher(b);
                 if (!mb.find()) continue;
                 int busy;
                 try { busy = Integer.parseInt(mb.group(1)); } catch (Exception e) { continue; }
-                busy = Math.max(0, Math.min(100, busy));
-                boolean idleCore = pOff.matcher(b).find() || pPause.matcher(b).find();
-                if (idx >= 0 && idx < coreLoad.length) coreLoad[idx] = idleCore ? 0 : busy;
-                if (!idleCore) { sum += busy; counted++; }
+                out[idx] = Math.max(0, Math.min(100, busy));
                 any = true;
             }
-            if (!any) return;
-            coreLoadValid = true;
-            if (counted > 0) sysCpuLoad = Math.max(0, Math.min(100, sum / counted));
+            return any;
         }
 
         /** 目标进程常驻内存（statm 的 resident 页数），没有目标 pid 就不显示 */
