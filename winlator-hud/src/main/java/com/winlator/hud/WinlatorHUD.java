@@ -1273,7 +1273,8 @@ public final class WinlatorHUD {
                 if (load >= 0) appVal(v, load + "%");
             }
             if (has(SHOW_CPU_TEMP) && m.cpuTemp >= 0) appVal(v, fmt1(m.cpuTemp) + "°C");
-            if (has(SHOW_CPU_CLOCK) && m.cpuClock >= 0) appVal(v, (m.cpuClock / 1000f) + "GHz");
+            // 频率跟抽屉/画布同一口径（当前 / 上限），不再单独给一个裸的单核 GHz
+            if (has(SHOW_CPU_CLOCK)) { String cf = clusterFreq(m); if (!cf.isEmpty()) appVal(v, cf); }
             return v.toString();
         }
 
@@ -1285,8 +1286,8 @@ public final class WinlatorHUD {
                 if (m.batTemp >= 0) t.append(' ').append(fmtTemp(m.batTemp));
                 appVal(v, t.toString());
             }
-            // 电池功率（CURRENT_NOW 换算）在部分机型只是估算值，已从所有形态撤掉；
-            // 「费不费电」由充放电速率表达，四形态里有专用行
+            // 功耗跟其它形态一样报瓦数：横条上以前只有电量和温度，看不出这台机器在吃多少电
+            if (has(SHOW_BAT_POWER)) { String bp = batPowerText(m); if (!bp.isEmpty()) appVal(v, bp); }
             if (has(SHOW_BAT_TIME) && m.batTimeMin >= 0) appVal(v, fmtTime((int) m.batTimeMin));
             return v.toString();
         }
@@ -2803,7 +2804,11 @@ private final int[] cardSlot = new int[8];   // 触摸代码仍引用；新详�
                         // 温度与充放电速率并一行，把第二行留给续航
                         StringBuilder bv = new StringBuilder(16);
                         if (m.batTemp >= 0) bv.append(fmtTemp(m.batTemp));
-                        if (!bp.isEmpty()) { if (bv.length() > 0) bv.append(" \u00B7 "); bv.append(bp); }
+                        if (!bp.isEmpty()) {
+                            if (bv.length() > 0) bv.append(" \u00B7 ");
+                            // 副行没有标签位，「29°C · 涓流」看不出在说什么
+                            bv.append("涓流".equals(bp) ? "涓流充电" : bp);
+                        }
                         if (bv.length() > 0) { subRow(canvas, ix, ir, ry, "", bv.toString(), ink()); ry += 16 * dp; }
                     }
                     if (m.thermalStatus > 0) {
