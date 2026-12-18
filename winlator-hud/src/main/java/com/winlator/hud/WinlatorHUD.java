@@ -214,6 +214,7 @@ public final class WinlatorHUD {
             case "THROTTLE": return "降频";
             case "1%": return "1%低";
             case "0.1%": return "0.1%低";
+            case "PROC": return "进程";
             default: return en;
         }
     }
@@ -1190,9 +1191,16 @@ public final class WinlatorHUD {
             return v.toString();
         }
 
+        /** v4.1: CPU 负载主口径——整机可读时用整机（标签 CPU），SELinux 拦了 /proc/stat 就退回进程口径并标「进程」 */
+        private int cpuMainLoad(SystemMetrics m) { return m.sysCpuLoad >= 0 ? m.sysCpuLoad : m.cpuLoad; }
+        private String cpuMainLabel(SystemMetrics m) { return m.sysCpuLoad >= 0 ? L("CPU") : L("PROC"); }
+
         private String cpuVal(SystemMetrics m) {
             StringBuilder v = new StringBuilder(24);
-            if (has(SHOW_CPU_LOAD) && m.cpuLoad >= 0) appVal(v, m.cpuLoad + "%");
+            if (has(SHOW_CPU_LOAD)) {
+                int load = cpuMainLoad(m);
+                if (load >= 0) appVal(v, load + "%");
+            }
             if (has(SHOW_CPU_TEMP) && m.cpuTemp >= 0) appVal(v, fmt1(m.cpuTemp) + "°C");
             if (has(SHOW_CPU_CLOCK) && m.cpuClock >= 0) appVal(v, (m.cpuClock / 1000f) + "GHz");
             return v.toString();
@@ -1222,7 +1230,8 @@ public final class WinlatorHUD {
             if (density == DENSITY_COMPACT) {
                 a.add(new Atom(0, G_FRAME, L("FPS"), fpsText(t, false), fpsColor(displayFps(t)), fpsTextSize, SHOW_FPS));
                 if (m.gpuLoad >= 0) a.add(new Atom(0, G_GPU, L("GPU"), m.gpuLoad + "%", C_GPU, textSize, SHOW_GPU_LOAD));
-                if (m.cpuLoad >= 0) a.add(new Atom(0, G_CPU, L("CPU"), m.cpuLoad + "%", C_CPU, textSize, SHOW_CPU_LOAD));
+                if (m.sysCpuLoad >= 0) a.add(new Atom(0, G_CPU, L("CPU"), m.sysCpuLoad + "%", C_CPU, textSize, SHOW_CPU_LOAD));
+                else if (m.cpuLoad >= 0) a.add(new Atom(0, G_CPU, L("PROC"), m.cpuLoad + "%", C_CPU, textSize, SHOW_CPU_LOAD));
                 a.add(new Atom(0, G_MEM, L("RAM"), m.ramPercent + "%", C_RAM, textSize, SHOW_RAM));
                 if (m.batPower >= 0) a.add(new Atom(0, G_POWER, L("功耗"), fmt1(m.batPower) + "W", C_BAT, textSize, SHOW_BAT_POWER));
                 if (m.cpuTemp >= 0) a.add(new Atom(0, G_CPU, L("处理器"), fmt1(m.cpuTemp) + "°C", C_CPU, textSize, SHOW_CPU_TEMP));
@@ -1230,7 +1239,7 @@ public final class WinlatorHUD {
             } else if (density == DENSITY_NORMAL) {
                 a.add(new Atom(0, G_FRAME, L("FPS"), fpsText(t, true) + " " + fmt1(t.frameTime) + "ms", fpsColor(displayFps(t)), fpsTextSize, SHOW_FPS));
                 a.add(new Atom(0, G_GPU, L("GPU"), gpuVal(m), C_GPU, textSize, SHOW_GPU_LOAD | SHOW_GPU_TEMP | SHOW_GPU_CLOCK | SHOW_VRAM));
-                a.add(new Atom(0, G_CPU, L("CPU"), cpuVal(m), C_CPU, textSize, SHOW_CPU_LOAD | SHOW_CPU_TEMP | SHOW_CPU_CLOCK));
+                a.add(new Atom(0, G_CPU, cpuMainLabel(m), cpuVal(m), C_CPU, textSize, SHOW_CPU_LOAD | SHOW_CPU_TEMP | SHOW_CPU_CLOCK));
                 a.add(new Atom(0, G_MEM, L("RAM"), fmt1(m.ramGib) + "G" + (has(SHOW_SWAP) && m.swapGib >= 0 ? " S:" + fmt1(m.swapGib) + "G" : ""), C_RAM, textSize, SHOW_RAM));
                 a.add(new Atom(0, G_POWER, L("BAT"), batVal(m), C_BAT, textSize, SHOW_BATTERY | SHOW_BAT_POWER | SHOW_BAT_TIME));
                 a.add(new Atom(0, G_FRAME, L("1%"), fmt0(t.low1), C_DIM, textSize, SHOW_1PC_LOW));
@@ -1241,7 +1250,7 @@ public final class WinlatorHUD {
                 a.add(new Atom(0, G_FRAME, L("1%"), fmt0(t.low1), C_DIM, textSize, SHOW_1PC_LOW));
                 a.add(new Atom(0, G_FRAME, L("0.1%"), fmt0(t.low01), C_DIM, textSize, SHOW_01PC_LOW));
                 a.add(new Atom(1, G_GPU, L("GPU"), gpuVal(m), C_GPU, textSize, SHOW_GPU_LOAD | SHOW_GPU_TEMP | SHOW_GPU_CLOCK | SHOW_VRAM));
-                a.add(new Atom(1, G_CPU, L("CPU"), cpuVal(m), C_CPU, textSize, SHOW_CPU_LOAD | SHOW_CPU_TEMP | SHOW_CPU_CLOCK));
+                a.add(new Atom(1, G_CPU, cpuMainLabel(m), cpuVal(m), C_CPU, textSize, SHOW_CPU_LOAD | SHOW_CPU_TEMP | SHOW_CPU_CLOCK));
                 a.add(new Atom(1, G_MEM, L("RAM"), fmt1(m.ramGib) + "G" + (has(SHOW_SWAP) && m.swapGib >= 0 ? " S:" + fmt1(m.swapGib) + "G" : ""), C_RAM, textSize, SHOW_RAM));
                 a.add(new Atom(1, G_POWER, L("BAT"), batVal(m), C_BAT, textSize, SHOW_BATTERY | SHOW_BAT_POWER | SHOW_BAT_TIME));
                 if (has(SHOW_NETWORK) && m.netValid) a.add(new Atom(1, G_ENV, L("NET"), fmt1(m.netDownKB) + "↓ " + fmt1(m.netUpKB) + "↑", C_DIM, textSize, SHOW_NETWORK));
@@ -1766,10 +1775,10 @@ public final class WinlatorHUD {
                                m.gpuClock >= 0 ? m.gpuClock + "MHz" : "-", m.vramGib >= 0 ? fmt1(m.vramGib) + "G" : "-" };
             hL = gaugeBlock(canvas, x0, bandY, colW, "GPU", new String[] { "使用", "温度", "频率", "GPU内存" }, v,
                     new int[] { SHOW_GPU_LOAD, SHOW_GPU_TEMP, SHOW_GPU_CLOCK, SHOW_VRAM }, C_GPU);
-            v = new String[] { m.cpuLoad >= 0 ? m.cpuLoad + "%" : "-", m.sysCpuLoad >= 0 ? m.sysCpuLoad + "%" : "-",
+            v = new String[] { m.sysCpuLoad >= 0 ? m.sysCpuLoad + "%" : "-", m.cpuLoad >= 0 ? m.cpuLoad + "%" : "-",
                                m.cpuTemp >= 0 ? fmt1(m.cpuTemp) + "°C" : "-",
                                m.cpuClock >= 0 ? (m.cpuClock / 1000f) + "GHz" : "-" };
-            hR = gaugeBlock(canvas, x1, bandY, colW, "CPU", new String[] { "进程", "系统", "温度", "频率" }, v,
+            hR = gaugeBlock(canvas, x1, bandY, colW, "CPU", new String[] { "整机", "进程", "温度", "频率" }, v,
                     new int[] { SHOW_CPU_LOAD, SHOW_CPU_LOAD, SHOW_CPU_TEMP, SHOW_CPU_CLOCK }, C_CPU);
             bandY += Math.max(hL, hR) + blockGap;
 
@@ -2068,12 +2077,17 @@ public final class WinlatorHUD {
                     case 2: { // CPU
                         boolean gpu = (i == 1);
                         formLabel(canvas, gpu ? "GPU" : "CPU", tx, ty, smallTextSize);
+                        // v4.1: CPU 主值优先整机口径，拿不到才用进程口径；标题行右侧标出口径，不再把进程负载写成 CPU
+                        if (!gpu) {
+                            String scope = m.sysCpuLoad >= 0 ? "\u6574\u673a" : "\u8fdb\u7a0b";
+                            formLabel(canvas, scope, tx + cw - 16 * dp - textW(scope, smallTextSize - 1), ty, smallTextSize - 1);
+                        }
                         ry = ty;
                         int loadFlag = gpu ? SHOW_GPU_LOAD : SHOW_CPU_LOAD;
                         int tempFlag = gpu ? SHOW_GPU_TEMP : SHOW_CPU_TEMP;
                         int clockFlag = gpu ? SHOW_GPU_CLOCK : SHOW_CPU_CLOCK;
                         int extraFlag = gpu ? SHOW_VRAM : SHOW_CPU_CORES;
-                        int loadVal = gpu ? m.gpuLoad : m.cpuLoad;
+                        int loadVal = gpu ? m.gpuLoad : cpuMainLoad(m);
                         float tempVal = gpu ? m.gpuTemp : m.cpuTemp;
                         int bigColor = gpu ? C_GPU : C_CPU;
                         boolean bigLoad = has(loadFlag) && loadVal >= 0;
@@ -2104,7 +2118,7 @@ public final class WinlatorHUD {
                         if (gpu) {
                             if (has(extraFlag) && m.vramGib >= 0) v.append("GPU\u5185\u5b58 ").append(fmt1(m.vramGib)).append("G");
                         } else {
-                            if (has(extraFlag) && m.sysCpuLoad >= 0) v.append("\u6574\u673a ").append(m.sysCpuLoad).append("%");
+                            if (has(extraFlag) && m.sysCpuLoad >= 0 && m.cpuLoad >= 0) v.append("\u8fdb\u7a0b ").append(m.cpuLoad).append("%");
                         }
                         if (v.length() > 0) { ry += 14 * dp; formLabel(canvas, v.toString(), tx, ry, smallTextSize); }
                         break;
@@ -2241,7 +2255,8 @@ public final class WinlatorHUD {
                 drew = true;
             }
             if (has(SHOW_GPU_LOAD) && m.gpuLoad >= 0) { x = ribbonItem(canvas, x, base, "GPU", m.gpuLoad + "%", C_GPU, textSize); drew = true; }
-            if (has(SHOW_CPU_LOAD) && m.cpuLoad >= 0) { x = ribbonItem(canvas, x, base, "CPU", m.cpuLoad + "%", C_CPU, textSize); drew = true; }
+            if (has(SHOW_CPU_LOAD) && m.sysCpuLoad >= 0) { x = ribbonItem(canvas, x, base, "CPU", m.sysCpuLoad + "%", C_CPU, textSize); drew = true; }
+            else if (has(SHOW_CPU_LOAD) && m.cpuLoad >= 0) { x = ribbonItem(canvas, x, base, "进程", m.cpuLoad + "%", C_CPU, textSize); drew = true; }
             if (has(SHOW_RAM)) { x = ribbonItem(canvas, x, base, "RAM", fmt1(m.ramGib) + "G", C_RAM, textSize); drew = true; }
             if (has(SHOW_BAT_POWER) && m.batPower >= 0) { x = ribbonItem(canvas, x, base, "功耗", fmt1(m.batPower) + "W", C_BAT, textSize); drew = true; }
             if (has(SHOW_FRAMETIME)) { x = ribbonItem(canvas, x, base, "帧时间", fmt1(t.frameTime) + "ms", C_FPS_GOOD, textSize); drew = true; }
@@ -2384,7 +2399,7 @@ public final class WinlatorHUD {
             if (density == DENSITY_COMPACT) {
                 y = drawVRow(canvas, y, L("FPS"), fpsText(t, false), fpsColor(displayFps(t)), fpsTextSize);
                 y = drawVRow(canvas, y, L("GPU"), (m.gpuLoad >= 0 ? m.gpuLoad + "%" : "-") + " " + (m.gpuTemp >= 0 ? fmt1(m.gpuTemp) + "°C" : "-") + " " + (m.gpuClock >= 0 ? m.gpuClock + "MHz" : "-"), C_GPU);
-                y = drawVRow(canvas, y, L("CPU"), (m.cpuLoad >= 0 ? m.cpuLoad + "%" : "-") + " " + (m.cpuTemp >= 0 ? fmt1(m.cpuTemp) + "°C" : "-") + " " + (m.cpuClock >= 0 ? (m.cpuClock / 1000f) + "GHz" : "-"), C_CPU);
+                y = drawVRow(canvas, y, cpuMainLabel(m), (cpuMainLoad(m) >= 0 ? cpuMainLoad(m) + "%" : "-") + " " + (m.cpuTemp >= 0 ? fmt1(m.cpuTemp) + "°C" : "-") + " " + (m.cpuClock >= 0 ? (m.cpuClock / 1000f) + "GHz" : "-"), C_CPU);
                 y = drawVRow(canvas, y, L("RAM"), fmt1(m.ramGib) + "G " + m.ramPercent + "%", C_RAM);
                 y = drawVRow(canvas, y, L("BAT"), m.batPercent + "% " + (m.batTemp >= 0 ? fmt1(m.batTemp) + "°C" : "-"), C_BAT);
             } else if (density == DENSITY_NORMAL) {
@@ -2407,8 +2422,8 @@ public final class WinlatorHUD {
                 if (has(SHOW_VRAM) && m.vramGib >= 0) {
                     y = drawVRow(canvas, y, L("VRAM"), fmt1(m.vramGib) + " GiB", C_GPU, smallTextSize);
                 }
-                y = drawVRow(canvas, y, L("CPU"),
-                        (m.cpuLoad >= 0 ? m.cpuLoad + "%" : "-") + " " +
+                y = drawVRow(canvas, y, cpuMainLabel(m),
+                        (cpuMainLoad(m) >= 0 ? cpuMainLoad(m) + "%" : "-") + " " +
                         (m.cpuTemp >= 0 ? fmt1(m.cpuTemp) + "°C" : "-") + " " +
                         (m.cpuClock >= 0 ? (m.cpuClock / 1000f) + "GHz" : "-"), C_CPU);
                 y = drawVRow(canvas, y, L("RAM"), fmt1(m.ramGib) + "G " + m.ramPercent + "%", C_RAM);
@@ -2467,12 +2482,13 @@ public final class WinlatorHUD {
                 if (m.vramGib >= 0) y = drawVRow(canvas, y, L("VRAM"), fmt1(m.vramGib) + " GiB", gpuCol, smallTextSize);
 
                 // v3.5: CPU 动态颜色 + 仪表盘进度条
-                int cpuCol = loadColor(m.cpuLoad);
-                y = drawVRow(canvas, y, L("CPU"),
-                        (m.cpuLoad >= 0 ? m.cpuLoad + "%" : "-") + " " +
+                int cpuMain = cpuMainLoad(m);
+                int cpuCol = loadColor(cpuMain);
+                y = drawVRow(canvas, y, cpuMainLabel(m),
+                        (cpuMain >= 0 ? cpuMain + "%" : "-") + " " +
                         (m.cpuTemp >= 0 ? fmt1(m.cpuTemp) + "°C" : "-") + " " +
                         (m.cpuClock >= 0 ? (m.cpuClock / 1000f) + "GHz" : "-"), cpuCol);
-                drawGaugeBar(canvas, 42 * dp, y - 4 * dp, 100 * dp, m.cpuLoad / 100f, cpuCol);
+                drawGaugeBar(canvas, 42 * dp, y - 4 * dp, 100 * dp, cpuMain / 100f, cpuCol);
                 if (has(SHOW_CPU_CORES)) {
                     for (int i = 0; i < Math.min(8, m.coreCount); i++) {
                         if (m.coreClock[i] > 0) {
@@ -3034,6 +3050,15 @@ public final class WinlatorHUD {
         private List<String> gpuLoadPaths;
         private List<String> gpuClockPaths;
 
+        // v4.1: 读数平滑状态（-1 = 暂无基线）。负载/频率 EMA：新值权重 0.5 / 0.4；
+        // 电池功耗额外过 5 点中值滤波去毛刺，再按 0.65 / 0.35 EMA（FusionHUD 同款系数）。
+        private float emaGpuLoad = -1, emaGpuClock = -1, emaCpuLoad = -1, emaSysCpu = -1, emaCpuClock = -1;
+        private float emaBatPower = -1, emaNetDown = -1, emaNetUp = -1, emaDiskR = -1, emaDiskW = -1;
+        private final float[] batPowerRing = new float[5];
+        private final float[] batPowerSort = new float[5];
+        private int batPowerRingIdx = 0, batPowerRingCount = 0;
+        private boolean prevCharging = false;
+
         // v3.8: 数据源自检状态（0=正常, 1=部分可用, 2=不可用）
         private static final String[] SELF_CHECK_NAMES = {
             "GPU负载", "GPU温度", "GPU频率", "VRAM",
@@ -3534,8 +3559,16 @@ public final class WinlatorHUD {
 
         private void readGpu() {
             if (gpuName.isEmpty()) gpuName = MetricSources.gpuModel();
-            gpuLoad = readGpuLoad();
-            gpuClock = readGpuClock();
+            int rawLoad = readGpuLoad();
+            if (rawLoad >= 0) {
+                emaGpuLoad = emaGpuLoad < 0 ? rawLoad : emaGpuLoad + (rawLoad - emaGpuLoad) * 0.5f;
+                gpuLoad = Math.round(emaGpuLoad);
+            } else { emaGpuLoad = -1; gpuLoad = -1; }
+            int rawClk = readGpuClock();
+            if (rawClk >= 0) {
+                emaGpuClock = emaGpuClock < 0 ? rawClk : emaGpuClock + (rawClk - emaGpuClock) * 0.4f;
+                gpuClock = Math.round(emaGpuClock);
+            } else { emaGpuClock = -1; gpuClock = -1; }
             gpuTemp = MetricSources.readGpuTemp();
             vramGib = readVram();
         }
@@ -3622,8 +3655,15 @@ public final class WinlatorHUD {
         private void readCpu() {
             readCpuLoad();
             readSystemCpu();
+            // v4.1: 负载 / 频率做 EMA，2Hz 采样下不再两三个百分点地来回跳
+            if (cpuLoad >= 0) { emaCpuLoad = emaCpuLoad < 0 ? cpuLoad : emaCpuLoad + (cpuLoad - emaCpuLoad) * 0.5f; cpuLoad = Math.round(emaCpuLoad); }
+            else emaCpuLoad = -1;
+            if (sysCpuLoad >= 0) { emaSysCpu = emaSysCpu < 0 ? sysCpuLoad : emaSysCpu + (sysCpuLoad - emaSysCpu) * 0.5f; sysCpuLoad = Math.round(emaSysCpu); }
+            else emaSysCpu = -1;
             readProcMem();
             readCpuClocks();
+            if (cpuClock >= 0) { emaCpuClock = emaCpuClock < 0 ? cpuClock : emaCpuClock + (cpuClock - emaCpuClock) * 0.4f; cpuClock = Math.round(emaCpuClock); }
+            else emaCpuClock = -1;
             // v3.2: 温度优先级排序
             cpuTemp = MetricSources.readCpuTemp();
         }
@@ -3717,6 +3757,10 @@ public final class WinlatorHUD {
             lastDiskRead = -1;
             lastDiskWrite = -1;
             lastDiskTime = 0;
+            emaGpuLoad = emaGpuClock = emaCpuLoad = emaSysCpu = emaCpuClock = -1;
+            emaBatPower = emaNetDown = emaNetUp = emaDiskR = emaDiskW = -1;
+            batPowerRingIdx = 0;
+            batPowerRingCount = 0;
         }
 
         private boolean readProcessCpuLoad() {
@@ -3870,7 +3914,7 @@ public final class WinlatorHUD {
                     int status = battery.getIntExtra(BatteryManager.EXTRA_STATUS, -1);
                     charging = status == BatteryManager.BATTERY_STATUS_CHARGING
                             || status == BatteryManager.BATTERY_STATUS_FULL;
-                    batPower = readBatteryPowerW(voltage);
+                    updateBatPower(readBatteryPowerW(voltage));
                     // 剩余时间要有真实容量才算；拿不到容量就留空，不拿电量刻度当容量编一个数
                     float capacityWh = charging ? -1 : batteryCapacityWh(voltage);
                     if (capacityWh > 0 && batPower > 0.05f && batPercent < 100) {
@@ -3887,6 +3931,31 @@ public final class WinlatorHUD {
                     }
                 }
             } catch (Exception e) { /* ignore */ }
+        }
+
+        /** v4.1: 功耗先 5 点中值滤波去掉单次毛刺，再 0.65/0.35 EMA；充放电状态切换或读不到时重新起算 */
+        private void updateBatPower(float raw) {
+            if (charging != prevCharging) {
+                prevCharging = charging;
+                emaBatPower = -1;
+                batPowerRingIdx = 0;
+                batPowerRingCount = 0;
+            }
+            if (raw < 0) {
+                batPower = -1;
+                emaBatPower = -1;
+                batPowerRingIdx = 0;
+                batPowerRingCount = 0;
+                return;
+            }
+            batPowerRing[batPowerRingIdx] = raw;
+            batPowerRingIdx = (batPowerRingIdx + 1) % batPowerRing.length;
+            if (batPowerRingCount < batPowerRing.length) batPowerRingCount++;
+            System.arraycopy(batPowerRing, 0, batPowerSort, 0, batPowerRingCount);
+            Arrays.sort(batPowerSort, 0, batPowerRingCount);
+            float med = batPowerSort[batPowerRingCount / 2];
+            emaBatPower = emaBatPower < 0 ? med : emaBatPower * 0.65f + med * 0.35f;
+            batPower = emaBatPower;
         }
 
         // v3.6: 热节流状态（PowerManager API 29+）
@@ -3929,10 +3998,14 @@ public final class WinlatorHUD {
                 if (lastDiskTime > 0 && readBytes >= 0 && writeBytes >= 0) {
                     long dt = now - lastDiskTime;
                     if (dt > 0) {
-                        diskReadKBs = (readBytes - lastDiskRead) / 1024f / (dt / 1000f);
-                        diskWriteKBs = (writeBytes - lastDiskWrite) / 1024f / (dt / 1000f);
-                        if (diskReadKBs < 0) diskReadKBs = 0;
-                        if (diskWriteKBs < 0) diskWriteKBs = 0;
+                        float dr = (readBytes - lastDiskRead) / 1024f / (dt / 1000f);
+                        float dw = (writeBytes - lastDiskWrite) / 1024f / (dt / 1000f);
+                        if (dr < 0) dr = 0;
+                        if (dw < 0) dw = 0;
+                        emaDiskR = emaDiskR < 0 ? dr : emaDiskR + (dr - emaDiskR) * 0.4f;
+                        emaDiskW = emaDiskW < 0 ? dw : emaDiskW + (dw - emaDiskW) * 0.4f;
+                        diskReadKBs = emaDiskR;
+                        diskWriteKBs = emaDiskW;
                     }
                 }
                 lastDiskRead = readBytes;
@@ -3949,8 +4022,12 @@ public final class WinlatorHUD {
                 if (lastNetTime > 0) {
                     long dt = now - lastNetTime;
                     if (dt > 0) {
-                        netDownKB = (rx - lastNetRx) / 1024f / (dt / 1000f);
-                        netUpKB = (tx - lastNetTx) / 1024f / (dt / 1000f);
+                        float dn = Math.max(0f, (rx - lastNetRx) / 1024f / (dt / 1000f));
+                        float up = Math.max(0f, (tx - lastNetTx) / 1024f / (dt / 1000f));
+                        emaNetDown = emaNetDown < 0 ? dn : emaNetDown + (dn - emaNetDown) * 0.4f;
+                        emaNetUp = emaNetUp < 0 ? up : emaNetUp + (up - emaNetUp) * 0.4f;
+                        netDownKB = emaNetDown;
+                        netUpKB = emaNetUp;
                         netValid = true;
                     }
                 }
