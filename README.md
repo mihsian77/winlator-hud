@@ -120,6 +120,7 @@ WinlatorHUD.setHudMovable(true); // 允许拖拽移动；默认关（防误触�
 - CPU 使用率整机口径依赖 /proc/stat，SELinux 拦掉时退回进程口径并在标签上标「进程」；进程口径按 0-100 显示，多线程打满多核时会被截到 100
 - 功耗依赖 BatteryManager CURRENT_NOW（µA）或 power_now sysfs，都读不到时该行隐藏；传感器间歇返回 0 时保持上次读数最多 6s
 - 帧率折线是 500ms 采样一点、120 点滚动窗口（60s），不是逐帧曲线
+- 系统悬浮窗在横竖屏切换后会把位置夹回屏内（读全局显示方向，不跟 Activity 的 Display）；竖屏下经典横条宽度超过屏宽时右侧会裁掉，竖屏不是目标场景
 - v4.0 的 init() 返回值由 void 改为 boolean，源码集成方需重新编译
 
 ## 测试台（demo/）

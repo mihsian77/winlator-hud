@@ -42,12 +42,14 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.graphics.Canvas;
+import android.hardware.display.DisplayManager;
 import android.graphics.Color;
 import android.graphics.LinearGradient;
 import android.graphics.Shader;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.PixelFormat;
+import android.graphics.Point;
 import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.os.BatteryManager;
@@ -58,6 +60,7 @@ import android.os.SystemClock;
 import android.provider.Settings;
 import android.util.DisplayMetrics;
 import android.util.TypedValue;
+import android.view.Display;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
@@ -281,6 +284,7 @@ public final class WinlatorHUD {
                 EnvProbe.tick();
                 // v4.1: 帧率折线改为 500ms 采样一次（120 点 = 60s 趋势），不再每帧往里塞
                 if (sView != null) sView.pushGraph(sTracker != null ? sTracker.displayFps() : 0);
+                if (sView != null) sView.checkOverlayBounds();
                 if (sView != null) sView.postInvalidate();
                 // v3.3: 性能记录采样（IO 线程，零渲染开销）
                 if (sRecording != null && sRecording.isActive()) {
@@ -978,8 +982,29 @@ public final class WinlatorHUD {
 
         // ==================== v4.0 fix: 定位 / 避让 / 触摸穿透 ====================
 
-        private int screenW() { return getResources().getDisplayMetrics().widthPixels; }
-        private int screenH() { return getResources().getDisplayMetrics().heightPixels; }
+        /** v4.1: Activity 的 Display 带着 Activity 自己的方向，读不到系统全局旋转；悬浮窗要问 DisplayManager 的默认屏 */
+        private Display realDisplay() {
+            try {
+                Context app = getContext().getApplicationContext();
+                DisplayManager dm = (DisplayManager) app.getSystemService(Context.DISPLAY_SERVICE);
+                return dm != null ? dm.getDisplay(Display.DEFAULT_DISPLAY) : null;
+            } catch (Throwable ignored) { return null; }
+        }
+
+        private int screenW() {
+            if (overlayMode) {
+                Display d = realDisplay();
+                if (d != null) { Point pt = new Point(); d.getRealSize(pt); if (pt.x > 0) return pt.x; }
+            }
+            return getResources().getDisplayMetrics().widthPixels;
+        }
+        private int screenH() {
+            if (overlayMode) {
+                Display d = realDisplay();
+                if (d != null) { Point pt = new Point(); d.getRealSize(pt); if (pt.y > 0) return pt.y; }
+            }
+            return getResources().getDisplayMetrics().heightPixels;
+        }
 
         private int parentW() {
             if (overlayMode) return screenW();
@@ -1032,6 +1057,23 @@ public final class WinlatorHUD {
         /** 挂到窗口后的首次定位：等 root insets 就绪后再定默认位置 */
         void onWindowAttached() {
             ensurePositioned();
+        }
+
+        private int lastRotation = -1;
+
+        /** v4.1: 悬浮窗不随 Activity 重建，横竖屏切换后把位置夹回新屏幕方向内 */
+        void checkOverlayBounds() {
+            if (!overlayMode) return;
+            Display d = realDisplay();
+            if (d == null) return;
+            int rot = d.getRotation();
+            if (rot == lastRotation) return;
+            lastRotation = rot;
+            post(new Runnable() {
+                @Override public void run() {
+                    if (overlayMode && getWidth() > 0 && getHeight() > 0) ensurePositioned();
+                }
+            });
         }
 
         /** 系统悬浮窗的坐标原点是父容器（已经扣掉状态栏）左上角；这里算出它换算到屏幕坐标的偏移 */
