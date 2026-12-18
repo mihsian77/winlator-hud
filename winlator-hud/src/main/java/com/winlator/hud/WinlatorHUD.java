@@ -2174,8 +2174,12 @@ private final int[] cardSlot = new int[8];   // 触摸代码仍引用；新详�
                 key[j + 1] = kk; cnt[j + 1] = cc; sum[j + 1] = ss;
             }
             // 只取最高频那一组（性能核/超大核）：单值不会三簇一起跳
+            // 报「当前 / 硬件上限」：只给一个 0.9GHz，看不出是被降到 0.9 还是本来就 0.9
             int top = ng - 1;
-            return fmt1(sum[top] / (cnt[top] * 1000f)) + "GHz";
+            float cur = sum[top] / (cnt[top] * 1000f);
+            float cap = key[top] / 1000f;
+            if (cap > 0 && cap > cur) return fmt1(cur) + " / " + fmt1(cap) + "GHz";
+            return fmt1(cur) + "GHz";
         }
 
         /** 逐核负载小竖条（/proc/stat 可读时才有） */
