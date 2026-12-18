@@ -278,6 +278,8 @@ public final class WinlatorHUD {
             if (sRunning && sMetrics != null) {
                 sMetrics.update();
                 EnvProbe.tick();
+                // v4.1: 帧率折线改为 500ms 采样一次（120 点 = 60s 趋势），不再每帧往里塞
+                if (sView != null) sView.pushGraph(sTracker != null ? sTracker.displayFps() : 0);
                 if (sView != null) sView.postInvalidate();
                 // v3.3: 性能记录采样（IO 线程，零渲染开销）
                 if (sRecording != null && sRecording.isActive()) {
@@ -815,9 +817,9 @@ public final class WinlatorHUD {
 
         private int sp(int v) { return (int) TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, v, getResources().getDisplayMetrics()); }
 
-        void setShowMask(int mask) { this.showMask = mask; requestLayout(); invalidate(); }
-        void setDensity(int d) { this.density = Math.max(DENSITY_COMPACT, Math.min(DENSITY_MEGA, d)); requestLayout(); invalidate(); savePrefs(); }
-        void setOrientation(int o) { this.orientation = o; requestLayout(); invalidate(); savePrefs(); }
+        void setShowMask(int mask) { this.showMask = mask; resetWidthHold(); requestLayout(); invalidate(); }
+        void setDensity(int d) { this.density = Math.max(DENSITY_COMPACT, Math.min(DENSITY_MEGA, d)); resetWidthHold(); requestLayout(); invalidate(); savePrefs(); }
+        void setOrientation(int o) { this.orientation = o; resetWidthHold(); requestLayout(); invalidate(); savePrefs(); }
         void setOverlay(boolean b) { this.overlayMode = b; }
         void restorePosition(int x, int y) {
             if (x != Integer.MIN_VALUE) { posX = x; posInitialized = true; posFromUser = true; }
@@ -860,6 +862,7 @@ public final class WinlatorHUD {
         void setMetricVisible(int showFlag, boolean visible) {
             showMask = visible ? (showMask | showFlag) : (showMask & ~showFlag);
             setVisibility(showMask == 0 ? GONE : VISIBLE);
+            resetWidthHold();
             requestLayout(); invalidate();
         }
 
@@ -1104,6 +1107,18 @@ public final class WinlatorHUD {
 
         private boolean relayoutPosted = false;
 
+        // v4.1: 尺寸粘滞——内容变宽/变高立刻跟，变小要连续 6s 都小才收；防止读数位数变化（9%→10%）让面板来回抽
+        private int heldContentW = 0;
+        private long widthHoldAt = 0, ribbonHoldAt = 0, gaugeHoldAt = 0;
+        private void resetWidthHold() { heldContentW = 0; widthHoldAt = 0; ribbonHoldAt = 0; gaugeHoldAt = 0; }
+        private int stableContentWidth() {
+            int raw = measureContentWidth();
+            long now = SystemClock.uptimeMillis();
+            if (raw >= heldContentW) { heldContentW = raw; widthHoldAt = now; }
+            else if (now - widthHoldAt > 6000) { heldContentW = raw; widthHoldAt = now; }
+            return heldContentW;
+        }
+
         /** 内容宽度/高度变了以后，下一帧重新测量一次（post 出去，避免在 onDraw 里直接 requestLayout） */
         private void postRelayout() {
             if (relayoutPosted) return;
@@ -1130,7 +1145,7 @@ public final class WinlatorHUD {
                 setMeasuredDimension((int)(fw * hudScale), (int)(fh * hudScale));
                 return;
             }
-            int w = measureContentWidth() + pad * 2;
+            int w = stableContentWidth() + pad * 2;
             int h = computeHeight();
             setMeasuredDimension((int)(w * hudScale), (int)(h * hudScale));
         }
@@ -1272,7 +1287,7 @@ public final class WinlatorHUD {
                 float maxValW = 0;
                 paint.setTextSize(textSize);
                 String[] vals = {
-                    String.valueOf((int)displayFps(t))+" "+fmt1(t.frameTime)+"ms",
+                    String.valueOf(Math.round(displayFps(t)))+" "+fmt1(t.frameTime)+"ms",
                     (m.gpuLoad>=0?m.gpuLoad+"%":"-")+" "+(m.gpuTemp>=0?m.gpuTemp+"°C":"-")+" "+(m.gpuClock>=0?m.gpuClock+"MHz":"-"),
                     (m.cpuLoad>=0?m.cpuLoad+"%":"-")+" "+(m.cpuTemp>=0?m.cpuTemp+"°C":"-")+" "+(m.cpuClock>=0?(m.cpuClock/1000f)+"GHz":"-"),
                     fmt1(m.ramGib)+"G "+m.ramPercent+"%",
@@ -1330,7 +1345,7 @@ public final class WinlatorHUD {
             int h = getHeight();
             if (orientation == ORIENT_HORIZONTAL) {
                 // 指标变化会让文案变长/变短（如 9% -> 100%、温度小数位），宽度跟着内容走，不能只在 onMeasure 量一次
-                int wantW = (int)((measureContentWidth() + pad * 2) * hudScale);
+                int wantW = (int)((stableContentWidth() + pad * 2) * hudScale);
                 if (Math.abs(wantW - w) > 1) { postRelayout(); }
             }
 
@@ -1565,10 +1580,11 @@ public final class WinlatorHUD {
 
         void setForm(int f) {
             this.form = (f >= FORM_HANDHELD && f <= FORM_RIBBON) ? f : -1;
+            resetWidthHold();
             requestLayout(); invalidate();
         }
 
-        void setRibbonExpanded(boolean b) { this.ribbonExpanded = b; requestLayout(); invalidate(); }
+        void setRibbonExpanded(boolean b) { this.ribbonExpanded = b; resetWidthHold(); requestLayout(); invalidate(); }
 
         private int[] formSize() {
             switch (form) {
@@ -1737,7 +1753,7 @@ public final class WinlatorHUD {
             boolean showFps = has(SHOW_FPS);
             boolean showFt = has(SHOW_FRAMETIME);
             if (showFps) {
-                String fpsStr = String.valueOf((int) fps);
+                String fpsStr = String.valueOf(Math.round(fps));
                 formText(canvas, fpsStr, cx - textW(fpsStr, fpsTextSize * 2) / 2, cy + 9 * dp, fpsTextSize * 2, fpsColor(fps));
             }
             if (showFt) {
@@ -1807,7 +1823,9 @@ public final class WinlatorHUD {
             bandY += Math.max(hL, hR);
 
             float contentBottom = Math.max(bandY, 188 * dp + smallTextSize * 0.5f);
-            gaugeNeedH = contentBottom + 5 * dp + pad * 2;
+            float needH = contentBottom + 5 * dp + pad * 2;
+            long nowMs = SystemClock.uptimeMillis();
+            if (needH >= gaugeNeedH || nowMs - gaugeHoldAt > 6000) { gaugeNeedH = needH; gaugeHoldAt = nowMs; }
         }
 
 
@@ -1840,7 +1858,7 @@ public final class WinlatorHUD {
                 y = drawerTitle(canvas, x, y, w, "帧质量", titleH);
                 if (has(SHOW_FPS) || has(SHOW_FRAMETIME)) {
                     v = new StringBuilder(16);
-                    if (has(SHOW_FPS)) v.append((int) displayFps(t));
+                    if (has(SHOW_FPS)) v.append(Math.round(displayFps(t)));
                     if (has(SHOW_FRAMETIME)) { if (v.length() > 0) v.append(" · "); v.append(fmt1(t.frameTime)).append("ms"); }
                     y = drawerRow(canvas, x, y, w,
                         has(SHOW_FPS) && has(SHOW_FRAMETIME) ? "FPS / 帧时间" : (has(SHOW_FPS) ? "FPS" : "帧时间"),
@@ -2045,7 +2063,7 @@ public final class WinlatorHUD {
                         formLabel(canvas, "FRAME", tx, ty, smallTextSize);
                         ry = ty;
                         if (has(SHOW_FPS)) {
-                            String fps = String.valueOf((int) displayFps(t));
+                            String fps = String.valueOf(Math.round(displayFps(t)));
                             ry += 26 * dp;
                             formText(canvas, fps, tx, ry, fpsTextSize + 8, fpsColor(displayFps(t)));
                         }
@@ -2250,7 +2268,7 @@ public final class WinlatorHUD {
             float x = 10 * dp, base = 14 * dp;
             boolean drew = false;
             if (has(SHOW_FPS)) {
-                String fps = String.valueOf((int) displayFps(t));
+                String fps = String.valueOf(Math.round(displayFps(t)));
                 x = ribbonItem(canvas, x, base, "", fps, fpsColor(displayFps(t)), fpsTextSize);
                 drew = true;
             }
@@ -2312,7 +2330,9 @@ public final class WinlatorHUD {
                 if (has(SHOW_WINE_VERSION) && !"-".equals(wv2)) { x2 = ribbonItem(canvas, x2, base2, wineLabel(), wv2, C_DIM, smallTextSize); drew2 = true; }
                 if (drew2) need = Math.max(need, x2 - 7 * dp + 12 * dp);
             }
-            ribbonNeedW = need;
+            // v4.1: 带状宽度同样带粘滞，变窄要 6s 后才收（读数位数变化不再让整条宽度跳）
+            long nowMs = SystemClock.uptimeMillis();
+            if (need >= ribbonNeedW || nowMs - ribbonHoldAt > 6000) { ribbonNeedW = need; ribbonHoldAt = nowMs; }
         }
 
         private float ribbonItem(Canvas canvas, float x, float base, String label, String value, int color, int size) {
@@ -2754,6 +2774,9 @@ public final class WinlatorHUD {
     private static final class FrameTracker {
         private static final int WINDOW = 240;
         private final double[] frameTimes = new double[WINDOW];
+        // v4.1: 统计节流 + 复用排序缓冲（原来每帧都 new double[] + Arrays.sort，高帧率下 HUD 自己在制造卡顿）
+        private final double[] sortBuf = new double[WINDOW];
+        private long lastStatsNs = 0;
         private int ftIdx = 0;
         private int ftCount = 0;
         private long lastFrameNs = 0;
@@ -2813,10 +2836,12 @@ public final class WinlatorHUD {
                     frameTimes[ftIdx] = dtMs;
                     ftIdx = (ftIdx + 1) % WINDOW;
                     if (ftCount < WINDOW) ftCount++;
-                    frameTime = dtMs;
                     fps = 1000.0 / dtMs;
-                    smoothFps = (smoothFps == 0) ? fps : smoothFps * 0.75 + fps * 0.25;
-                    if (sView != null) sView.pushGraph(fps);
+                    // v4.1: 按 0.65s 时间常数的 EMA 平滑（原来 0.75/0.25 逐帧系数，一遇长帧要抖好几帧才回稳）；
+                    // 显示帧时间直接由平滑帧率换算，和 FPS 自洽
+                    double k = 1.0 - Math.exp(-dtMs / 650.0);
+                    smoothFps = smoothFps <= 0 ? fps : smoothFps + (fps - smoothFps) * k;
+                    frameTime = 1000.0 / smoothFps;
                     // v3.6: 更新帧时间直方图
                     int bin = Math.min(HIST_BINS - 1, (int)(dtMs / (HIST_MAX_MS / HIST_BINS)));
                     histogram[bin]++;
@@ -2833,16 +2858,16 @@ public final class WinlatorHUD {
             }
             lastFrameNs = now;
             elapsedSec = (System.currentTimeMillis() - startMs) / 1000;
-            calcStats();
+            if (now - lastStatsNs >= 200_000_000L) { lastStatsNs = now; calcStats(); }
         }
 
         private void calcStats() {
             if (ftCount < 2) { avgFps = fps; low1 = fps; low01 = fps; return; }
-            double[] sorted = new double[ftCount];
+            double[] sorted = sortBuf;
             System.arraycopy(frameTimes, 0, sorted, 0, ftCount);
-            Arrays.sort(sorted);
+            Arrays.sort(sorted, 0, ftCount);
             double sum = 0;
-            for (double v : sorted) sum += v;
+            for (int i = 0; i < ftCount; i++) sum += sorted[i];
             avgFps = 1000.0 / (sum / ftCount);
             int p1 = Math.max(0, (int)(ftCount * 0.99));
             int p01 = Math.max(0, (int)(ftCount * 0.999));
