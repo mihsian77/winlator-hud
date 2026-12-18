@@ -1,6 +1,8 @@
 package com.winlator.hud.demo;
 
 import android.app.Activity;
+import android.content.Intent;
+import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -112,7 +114,8 @@ public class MainActivity extends Activity {
         root.addView(status);
 
         root.addView(row(
-                button("启动 HUD", v -> startHud()),
+                button("启动 HUD", v -> startHud(false)),
+                button("系统悬浮窗", v -> startHud(true)),
                 button("释放", v -> stopHud()),
                 button("移动锁定", v -> {
                     movable = !movable;
@@ -205,9 +208,9 @@ public class MainActivity extends Activity {
 
         panelFab = button("面板", v -> togglePanel(true));
         FrameLayout.LayoutParams flp = new FrameLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
-        flp.gravity = Gravity.TOP | Gravity.START;
-        flp.leftMargin = dp(8);
-        flp.topMargin = dp(8);
+        flp.gravity = Gravity.BOTTOM | Gravity.END;
+        flp.rightMargin = dp(8);
+        flp.bottomMargin = dp(8);
         panelFab.setVisibility(View.GONE);
         frame.addView(panelFab, flp);
 
@@ -229,18 +232,26 @@ public class MainActivity extends Activity {
         return tv;
     }
 
+    /** 按钮按两列排布，窄面板里不再被横向裁掉半截 */
     private View row(View... children) {
-        HorizontalScrollView hsv = new HorizontalScrollView(this);
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.HORIZONTAL);
-        for (View c : children) {
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            lp.rightMargin = dp(6);
-            box.addView(c, lp);
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        for (int i = 0; i < children.length; i += 2) {
+            LinearLayout line = new LinearLayout(this);
+            line.setOrientation(LinearLayout.HORIZONTAL);
+            for (int j = i; j < Math.min(i + 2, children.length); j++) {
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+                lp.rightMargin = dp(6);
+                lp.bottomMargin = dp(4);
+                line.addView(children[j], lp);
+            }
+            if (children.length - i == 1) {
+                View spacer = new View(this);
+                line.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1f));
+            }
+            col.addView(line);
         }
-        hsv.addView(box);
-        return hsv;
+        return col;
     }
 
     private View metricRow(String name, final int flag) {
@@ -268,8 +279,21 @@ public class MainActivity extends Activity {
 
     // ==================== HUD 控制 ====================
 
-    private void startHud() {
-        boolean ok = WinlatorHUD.init(this);
+    private void startHud(boolean overlay) {
+        if (WinlatorHUD.isRunning()) stopHud();
+        if (overlay && !WinlatorHUD.canDrawOverlays(this)) {
+            status("需要「显示在其他应用上层」权限，去设置里给测试台打开");
+            try {
+                startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                        Uri.parse("package:" + getPackageName())));
+            } catch (Exception e) {
+                toast("打不开悬浮窗权限设置");
+            }
+            return;
+        }
+        // 每次启动都从锁定状态起：可移动时 HUD 会吃掉覆盖区的触摸，把下面的按钮点不到
+        movable = false;
+        boolean ok = overlay ? WinlatorHUD.initOverlay(this) : WinlatorHUD.init(this);
         hudOn = ok;
         WinlatorHUD.setGameInfo("DXVK", "1920x1080", "Wine 10.2");
         WinlatorHUD.setDxVersion("DX11");
@@ -279,7 +303,7 @@ public class MainActivity extends Activity {
             simulating = true;
             handler.post(simTick);
         }
-        status(ok ? "HUD 已启动（点形态按钮切换）" : "HUD 启动失败，看日志");
+        status(ok ? (overlay ? "系统悬浮窗已启动（可切到桌面看）" : "HUD 已启动（点形态按钮切换）") : "HUD 启动失败，看日志");
     }
 
     private void stopHud() {
