@@ -201,6 +201,11 @@ public class MainActivity extends Activity {
         if (ok) {
             WinlatorHUD.setContentView(rootFrame);
             WinlatorHUD.setGameInfo("DXVK", "1280x720", "Wine 10.2");
+            WinlatorHUD.setVisibilityGate(new WinlatorHUD.VisibilityGate() {
+                @Override public boolean shouldHide() {
+                    return panel != null && panel.getVisibility() == View.VISIBLE;
+                }
+            });
             WinlatorHUD.setHudMovable(movable);
             if (!simulating) {
                 simulating = true;
