@@ -713,11 +713,11 @@ public final class WinlatorHUD {
         }
 
         private String capsuleTemp(Metrics m) {
-            int best = -1; boolean warn = false;
-            if (m.cpuTemp > 0) { best = m.cpuTemp; warn = m.cpuTemp >= m.cpuRedC; }
-            if (m.gpuTemp > 0 && (best < 0 || m.gpuTemp > best)) { best = m.gpuTemp; warn = m.gpuTemp >= m.gpuRedC; }
-            if (best < 0 && m.batTemp > 0) { best = m.batTemp; warn = m.batTemp >= 45; }
-            return best > 0 ? best + "°C" : null;
+            int best = -1; String label = "";
+            if (m.cpuTemp > 0) { best = m.cpuTemp; label = "CPU"; }
+            if (m.gpuTemp > 0 && (best < 0 || m.gpuTemp > best)) { best = m.gpuTemp; label = "GPU"; }
+            if (best < 0 && m.batTemp > 0) { best = m.batTemp; label = "BAT"; }
+            return best > 0 ? label + " " + best + "°C" : null;
         }
 
         private boolean capsuleTempWarn(Metrics m) {
