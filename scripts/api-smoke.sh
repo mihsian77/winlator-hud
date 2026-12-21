@@ -26,27 +26,29 @@ need() {
 }
 
 need "public static boolean init(android.app.Activity)"
-need "public static boolean init(android.app.Activity, int, int, int)"
 need "public static boolean isRunning()"
 need "public static void release()"
 need "public static void recordFrame()"
-need "public static void setPresentedFps(float)"
 need "public static void setTargetPid(int)"
 need "public static void setGameInfo(java.lang.String, java.lang.String, java.lang.String)"
-need "public static void setMetricVisible(int, boolean)"
+need "public static void setContentView(android.view.View)"
+need "public static void setVisibilityGate(com.winlator.hud.WinlatorHUD\$VisibilityGate)"
 need "public static void setFormPreset(int)"
-need "public static void setRibbonExpanded(boolean)"
-need "public static java.lang.String getGpuModel()"
-need "public static void setGlowEnabled(boolean)"
+need "public static int getForm()"
+need "public static void setTheme(int)"
+need "public static int getTheme()"
 need "public static void setHudMovable(boolean)"
-need "public static void setHudScale(float)"
-need "public static void setHudOpacity(float)"
-need "public static void setSkin(int)"
-need "public static void setOutlineLevel(int)"
 need "FORM_HANDHELD"
-need "FORM_DRAWER"
-need "FORM_CANVAS"
-need "FORM_RIBBON"
-need "SKIN_NEON"
+need "FORM_CAPSULE"
+need "FORM_RAIL"
+need "FORM_DIAGNOSTIC"
+need "THEME_OBSIDIAN"
+need "THEME_LEDGER"
+need "THEME_AVIONICS"
+
+if ! "$JAVAP" -classpath "$OUT" -public 'com.winlator.hud.WinlatorHUD$VisibilityGate' | grep -qF "shouldHide()"; then
+  echo "缺少 API: VisibilityGate.shouldHide()"
+  exit 1
+fi
 
 echo "API 冒烟通过"

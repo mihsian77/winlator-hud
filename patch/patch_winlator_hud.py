@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-WinlatorHUD 一键集成补丁生成器 v1.0
+WinlatorHUD 一键集成补丁生成器 v1.1（HUD v5）
 
 自动检测任意 Winlator fork 的 XServerDisplayActivity，生成集成补丁。
 无需手动找行号，脚本自动定位 onCreate / onDestroy 并插入调用。
@@ -116,9 +116,9 @@ def write_notes(patches, output_path, activity_path):
         f.write("## 使用方法\n\n")
         f.write("```bash\n")
         f.write("# 1. 将 WinlatorHUD AAR 放入 app/libs/\n")
-        f.write("cp WinlatorHUD-3.9.0.aar app/libs/\n\n")
+        f.write("cp winlator-hud-release.aar app/libs/\n\n")
         f.write("# 2. 在 app/build.gradle 中添加依赖\n")
-        f.write("echo \"implementation files('libs/WinlatorHUD-3.9.0.aar')\" >> app/build.gradle\n\n")
+        f.write("echo \"implementation files('libs/winlator-hud-release.aar')\" >> app/build.gradle\n\n")
         f.write("# 3. 应用补丁\n")
         f.write("git apply winlator-hud-auto.patch\n\n")
         f.write("# 4. 编译运行\n")
@@ -129,7 +129,7 @@ def write_notes(patches, output_path, activity_path):
             action = "插入" if ptype == 'A' else "修改"
             f.write(f"- **{action}** `{filepath}` 第 {lineno} 行\n")
         f.write("\n## 验证方法\n\n")
-        f.write("1. 启动游戏，屏幕顶部应出现 HUD 横条\n")
+        f.write("1. 启动后内容区左上应出现掌机仪表（需手动接入 setContentView 才会锚定内容区）\n")
         f.write("2. 单击循环密度（精简→标准→详细→MEGA）\n")
         f.write("3. 双击切换横条/竖列\n")
         f.write("4. 拖拽移动位置，长按 1.5s 锁定\n")
@@ -188,7 +188,7 @@ def main():
     print(f"  补丁数量: {len(patches)}")
     print()
     print("下一步:")
-    print("  1. cp WinlatorHUD-3.9.0.aar app/libs/")
+    print("  1. cp winlator-hud-release.aar app/libs/")
     print("  2. git apply winlator-hud-auto.patch")
     print("  3. ./gradlew assembleDebug")
 
