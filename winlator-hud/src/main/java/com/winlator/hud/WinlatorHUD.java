@@ -282,6 +282,7 @@ public final class WinlatorHUD {
         private final int touchSlop;
         private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint bgp = new Paint();
+        private final Paint lockBg = new Paint();
         private final Typeface tfMono, tfMonoBold, tfCjk, tfCjkBold;
 
         private int form = FORM_HANDHELD;
@@ -1055,9 +1056,9 @@ public final class WinlatorHUD {
             float x1 = w - dp(6), x0 = Math.max(dp(4), x1 - bw);
             float y0 = dp(6), bh = dp(18);
             int a = (int) (alpha * 220);
-            bgp.setShader(null);
-            bgp.setColor(Color.argb(a, 12, 14, 18));
-            c.drawRoundRect(new RectF(x0, y0, x1, y0 + bh), dp(9), dp(9), bgp);
+            lockBg.setShader(null);
+            lockBg.setColor(Color.argb(a, 12, 14, 18));
+            c.drawRoundRect(new RectF(x0, y0, x1, y0 + bh), dp(9), dp(9), lockBg);
             p.setStyle(Paint.Style.STROKE);
             p.setStrokeWidth(1f);
             p.setColor(Color.argb((int) (alpha * 110), 255, 255, 255));
