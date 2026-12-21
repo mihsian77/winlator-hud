@@ -763,21 +763,20 @@ public final class WinlatorHUD {
         }
 
         private String buildSourceLine(Metrics m) {
-            StringBuilder sb = new StringBuilder("SRC ");
-            sb.append("帧 渲染回调");
+            StringBuilder sb = new StringBuilder("SRC 帧回调");
             sb.append(" · CPU ").append(m.cpuScope.isEmpty() ? "不可读" : (m.cpuScope + (m.cpuSrc.isEmpty() ? "" : "/" + m.cpuSrc)));
             sb.append(" · GPU ").append(m.gpuLoadName != null && m.gpuLoad >= 0 ? m.gpuLoadName : "不可用");
             if (m.cpuTempSrc != null && !m.cpuTempSrc.isEmpty()) sb.append(" · CPUT ").append(m.cpuTempSrc);
             if (m.gpuTempSrc != null && !m.gpuTempSrc.isEmpty()) sb.append(" · GPUT ").append(m.gpuTempSrc);
             sb.append(" · PWR ").append(m.powerW > 0f ? "放电估算" : (m.charging ? "充电中" : "不可用"));
             List<String> miss = new ArrayList<String>(4);
-            if (m.gpuLoad < 0) miss.add("GPU 负载");
-            if (m.cpuTemp <= 0) miss.add("CPU 温度");
-            if (m.gpuTemp <= 0) miss.add("GPU 温度");
-            if (m.gpuClock <= 0) miss.add("GPU 频率");
+            if (m.gpuLoad < 0) miss.add("GPU负载");
+            if (m.cpuTemp <= 0) miss.add("CPU温度");
+            if (m.gpuTemp <= 0) miss.add("GPU温度");
+            if (m.gpuClock <= 0) miss.add("GPU频率");
             if (m.vramMb < 0) miss.add("显存");
             if (!miss.isEmpty()) {
-                sb.append(" · 不可用 ");
+                sb.append(" · 缺 ");
                 for (int i = 0; i < miss.size(); i++) { if (i > 0) sb.append("/"); sb.append(miss.get(i)); }
             }
             return sb.toString();
@@ -1379,8 +1378,6 @@ public final class WinlatorHUD {
             }
             String leftLabel = paper ? "FRAME TIME REPORT" : (th.style == STYLE_METAL ? "AVIONICS // Diagnostic" : "FRAME");
             txt(c, leftLabel, pad, pad + dp(9), 9, paper, true, paper ? th.text : th.dim, Paint.Align.LEFT);
-            String rightLabel = paper ? shortResolution() : "TIME + PLOT";
-            txt(c, rightLabel, w - pad - (paper ? dp(22) : 0), pad + dp(9), 9, false, true, th.dim, Paint.Align.RIGHT);
             String fps = fpsDec(fs);
             txt(c, fps, pad, pad + dp(39), 28, true, true, fs.stale ? th.dim : th.text, Paint.Align.LEFT);
             float fpsW = measureStr(fps, 28, true, true);
@@ -1425,7 +1422,7 @@ public final class WinlatorHUD {
                 ry += step;
             }
             float footerTop = plotB + dp(10);
-            float footerRight = w - pad - (paper ? dp(24) : 0);
+            float footerRight = w - pad - (paper ? dp(44) : 0);
             String env = buildEnvLine(m);
             if (!env.isEmpty()) txtClipped(c, env, pad, footerTop + dp(9), 9, false, true, th.dim, pad, footerRight);
             String src = buildSourceLine(m);
