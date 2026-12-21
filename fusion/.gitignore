@@ -1,0 +1,16 @@
+*.iml
+.gradle
+/local.properties
+/.idea
+.DS_Store
+/build
+/captures
+.externalNativeBuild
+.cxx
+local.properties
+
+# Gradle module outputs
+/fusionhud/build/
+/pulse-bridge/build/
+/bridge-demo/build/
+.kotlin/

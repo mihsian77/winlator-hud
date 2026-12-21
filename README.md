@@ -88,7 +88,9 @@ adb install -r demo/build/outputs/apk/debug/demo-debug.apk
 
 ## 许可证
 
-MIT License — 详见 LICENSE
+MIT License — 详见 LICENSE。
+
+`fusion/` 目录为 GPL-3.0（含 FusionHUD 上游署名要求），详见 `fusion/LICENSE` 与 `fusion/README.md`。该目录是独立 Gradle 工程，不参与主库构建，也不与 MIT 主库互相链接。
 
 ## 致谢
 
