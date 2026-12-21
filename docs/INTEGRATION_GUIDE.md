@@ -14,7 +14,7 @@
 ```java
 import com.winlator.hud.WinlatorHUD;
 
-WinlatorHUD.setGameInfo(container.getRenderer(), containerResolution, wineInfo.toString());
+WinlatorHUD.setGameInfo("DXVK", containerResolution, wineInfo != null ? wineInfo.toString() : "");
 WinlatorHUD.setContentView(xServerView);
 WinlatorHUD.setTargetPid(gamePid); // 可选
 
@@ -54,7 +54,13 @@ public void getContentRect(Rect out) {
 }
 ```
 
-HUD 通过反射调用 `contentView.getRenderer().getContentRect(Rect)`，缺少该方法时退回内容 View 全矩形。
+HUD 通过反射调用 `contentView.getRenderer().getContentRect(Rect)`，缺少该方法时退回内容 View 全矩形。宿主开启 R8/ProGuard 混淆时需保留这个反射入口，例如：
+
+```proguard
+-keepclassmembers class com.winlator.renderer.GLRenderer {
+    public void getContentRect(android.graphics.Rect);
+}
+```
 
 ## 5. 释放
 
@@ -76,4 +82,4 @@ protected void onDestroy() {
 6. 切换三套主题（通过 `setTheme()` 或测试台按钮）重启后仍保持。
 7. 诊断台 `SRC` 行能显示 CPU 口径与不可用项。
 
-注意：v5.0 目前只经过编译和静态校验，尚未在 iQOO Neo9 真机上逐项验收，以上清单需要真机确认。
+注意：v5.0 已在 iQOO Neo9（Android 14）上完成测试台与 Winlator Pulse 集成的主路径真机验收（四形态切换、三主题测试台、触控锁定/拖动、内容区锚定、抽屉避让、静止帧与充放电功耗口径）；其他厂商 SoC 的数据节点与旧架构设备尚未实测，接入目标机型后仍需按以上清单逐项验证。

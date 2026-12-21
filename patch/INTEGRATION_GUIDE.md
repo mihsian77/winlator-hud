@@ -2,6 +2,8 @@
 
 `patch_winlator_hud.py` 面向任意 Winlator fork 生成最小初始化补丁：在 `XServerDisplayActivity.onCreate()` 的 `super.onCreate()` 后插入 `WinlatorHUD.init(this)`，在 `onDestroy()` 的 `super.onDestroy()` 前插入 `WinlatorHUD.release()`。
 
+仓库内的 `winlator-hud-integration.patch` 只是旧版示意，不随 v5 更新；实际接入请以 `patch_winlator_hud.py` 对目标工程生成的结果为准。
+
 ## 源码集成（推荐）
 
 1. 复制 `winlator-hud/src/main/java/com/winlator/hud/WinlatorHUD.java` 到 `app/src/main/java/com/winlator/hud/`。
