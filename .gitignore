@@ -20,3 +20,7 @@ local.properties
 .cxx/
 .DS_Store
 Thumbs.db
+BACKLOG.md
+hud-eco/
+patches/
+winlator-pulse/
