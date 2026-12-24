@@ -79,7 +79,7 @@ adb install -r demo/build/outputs/apk/debug/demo-debug.apk
 ## 已知限制
 
 - v5.0 已在 iQOO Neo9（V2338A，Android 14，SM8550 / Adreno 740）上完成测试台与 Winlator Pulse 集成真机验收：测试台覆盖四形态×三套主题、点击切换、锁定/解锁、拖动与静止帧；Pulse 集成在 1280×720 容器中验证内容区锚定、形态切换、抽屉避让、充电功耗口径与锁定提示背景。其他主题/分辨率/容器与其他厂商 SoC（Mali/Immortalis、Xclipse、MediaTek、PowerVR 等）尚未逐项实测。
-- 未实现主题切换 UI、令牌级自定义主题编辑、静态预览/重置、JSON 导入导出、每容器主题覆盖；`docs/screenshots/` 仍为旧版界面截图，待用 v5 真机画面更新。
+- 未实现主题切换 UI、令牌级自定义主题编辑、静态预览/重置、JSON 导入导出、每容器主题覆盖；`docs/screenshots/` 仍为旧版界面截图。
 - GPU 负载、频率、显存依赖厂商 sysfs，部分零售机不可读时会隐藏；未引入 native 层。
 - CPU 整机口径在 `/proc/stat` 被 SELinux 拒绝的机型会降级为在线核近似、进程或频率比，并在诊断台标注来源。
 - 边缘轨只在松手时判定吸附折叠，拖动过程中没有实时折叠预览。

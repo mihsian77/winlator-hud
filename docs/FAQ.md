@@ -28,4 +28,4 @@ v5 重写了渲染与交互层，旧 v4 的 recording、export、overlay、皮�
 MangoHud 走 Vulkan layer 注入；WinlatorHUD 在 Android View 层独立绘制，不介入渲染管线。两者性能口径与可读节点也不完全相同。
 
 ## 性能开销
-采样线程每 500ms 读一次系统节点；帧统计只在 `recordFrame()` 里记录时间戳。未在真实 Winlator 游戏负载下做帧耗时基准，结果待真机验收补充。
+采样线程每 500ms 读一次系统节点；帧统计只在 `recordFrame()` 里记录时间戳。未在真实 Winlator 游戏负载下做帧耗时基准。
